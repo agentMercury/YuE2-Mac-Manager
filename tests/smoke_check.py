@@ -287,6 +287,10 @@ def check_theme_design(app, tree, source):
           and 'canvas.yview_scroll(direction * 3, "units")' in source and '"<MouseWheel>"' in source)
     check("卸载：危险警示条 + 大号预计释放指标 + 路径/确认区保留 DELETE", "danger_soft" in source and "uninstall_estimate_var" in source
           and 'self._make_button(confirm_row, "取消 / 恢复默认安全范围"' in source and "Danger.TButton" in source)
+    check("图标：窗口与构建使用项目内 AppIcon 图标资源",
+          "def bundled_icon_path" in source and "iconphoto" in source and "AppIcon_1024.png" in source
+          and "--icon \"$APP_ICON\"" in BUILD.read_text(encoding="utf-8")
+          and "AppIcon.icns" in BUILD.read_text(encoding="utf-8"))
     check("对话框：文本帮助窗口统一主题", 'win.configure(background=palette["bg"])' in source and "def _show_text_dialog" in source)
 
 

@@ -18,6 +18,8 @@ APP_PATH="$DIST_DIR/$APP_NAME.app"
 DMG_PATH="$DIST_DIR/$APP_NAME.dmg"
 SOURCE="$ROOT/yue2_mac_manager.py"
 BRIDGE="$ROOT/mlx_yue_http_server.py"
+APP_ICON="$ROOT/AppIcon.icns"
+PNG_ICON="$ROOT/AppIcon_1024.png"
 REQ="$ROOT/requirements-dev.txt"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 PIP_INDEX_URL="${PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple}"
@@ -44,7 +46,7 @@ fi
 if ! "$PYTHON_BIN" -c 'import tkinter' >/dev/null 2>&1; then
   fail "$PYTHON_BIN 缺少 tkinter。请改用带 Tk 支持的原生 arm64 Python 3（也可运行 $PYTHON_BIN -m tkinter 自检；本脚本不自动安装 Tk 或 Python，避免改动系统环境）。"
 fi
-for f in "$SOURCE" "$BRIDGE" "$REQ" "$ROOT/README.md" "$ROOT/REMOTE_USAGE_FOR_AGENTS.md"; do
+for f in "$SOURCE" "$BRIDGE" "$APP_ICON" "$PNG_ICON" "$REQ" "$ROOT/README.md" "$ROOT/REMOTE_USAGE_FOR_AGENTS.md"; do
   [ -f "$f" ] || fail "缺少构建所需文件：$f"
 done
 command -v hdiutil >/dev/null 2>&1 || fail "未找到 hdiutil（macOS 自带工具）。"
@@ -83,12 +85,14 @@ rm -rf "$PYI_WORK" "$STAGE_DIR" "$BUILD_ROOT/$APP_NAME.spec" "$APP_PATH" "$DMG_P
 step "PyInstaller 生成 $APP_NAME.app"
 "$VENV_PY" -m PyInstaller \
   --noconfirm --clean --windowed \
+  --icon "$APP_ICON" \
   --name "$APP_NAME" \
   --distpath "$DIST_DIR" \
   --workpath "$PYI_WORK" \
   --specpath "$BUILD_ROOT" \
   --paths "$ROOT" \
   --add-data "$BRIDGE:." \
+  --add-data "$PNG_ICON:." \
   "$SOURCE" \
   || fail "PyInstaller 构建失败。"
 [ -d "$APP_PATH" ] || fail "未生成预期应用：$APP_PATH"

@@ -252,6 +252,12 @@ def bundled_bridge_path() -> Path:
     return Path(__file__).resolve().parent / "mlx_yue_http_server.py"
 
 
+def bundled_icon_path() -> Path:
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return Path(getattr(sys, "_MEIPASS")) / "AppIcon_1024.png"
+    return Path(__file__).resolve().parent / "AppIcon_1024.png"
+
+
 def add_tool_paths(env: Dict[str, str], home: Path, project_dir: Optional[Path] = None) -> Dict[str, str]:
     result = dict(env)
     additions: List[str] = [str(home / ".local" / "bin")]
@@ -3402,6 +3408,13 @@ class GuiApp:
 
     def _build_ui(self) -> None:
         self.root.title(f"{APP_NAME} {APP_VERSION}")
+        try:
+            icon_path = bundled_icon_path()
+            if icon_path.is_file():
+                self._app_icon = tk.PhotoImage(file=str(icon_path))
+                self.root.iconphoto(True, self._app_icon)
+        except Exception:
+            pass
         self.root.geometry("1320x880")
         self.root.minsize(1120, 760)
         palette = self.palette
