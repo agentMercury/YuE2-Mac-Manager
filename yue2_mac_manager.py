@@ -537,6 +537,7 @@ def default_config(home: Optional[Path] = None) -> Dict[str, Any]:
         "bridge_port": 8765,
         "bridge_token": secrets.token_urlsafe(24),
     "require_ac": True,
+    "memory_budget_gib": None,
         "use_domestic_mirrors": True,
         "fallback_to_official": True,
         "pypi_index_url": PYPI_MIRROR_DEFAULT,
@@ -2269,6 +2270,11 @@ class BridgeManager:
                 env["MLX_YUE_CLI"] = str(cli)
                 env["MLX_YUE_TOKEN"] = token
                 env["MLX_YUE_REQUIRE_AC"] = "1" if cfg.get("require_ac", True) else "0"
+                budget = cfg.get("memory_budget_gib", None)
+                if budget is not None:
+                    env["MLX_YUE_MEMORY_BUDGET_GIB"] = ("%g" % float(budget))
+                else:
+                    env.pop("MLX_YUE_MEMORY_BUDGET_GIB", None)
                 argv = [str(python), str(script), "--host", host, "--port", str(port)]
                 self.logger.log("任务：启动 HTTP 桥接", "CMD")
                 self.logger.log("$ " + shlex.join(argv), "CMD")
@@ -3930,6 +3936,7 @@ class GuiApp:
         self.var_bridge_token = tk.StringVar()
         self.var_token_visible = tk.BooleanVar(value=False)
         self.var_require_ac = tk.BooleanVar(value=True)
+        self.var_memory_budget = tk.StringVar(value="")
         self.bridge_local_url_var = tk.StringVar()
         self.bridge_lan_url_var = tk.StringVar()
 
@@ -3973,12 +3980,35 @@ class GuiApp:
         ttk.Label(power_row, text="生成电源要求", style="Card.TLabel", width=12).pack(side="left")
         ttk.Checkbutton(power_row, text="要求接入电源（--require-ac，默认开启）",
                         variable=self.var_require_ac, style="Card.TCheckbutton").pack(side="left")
-        ttk.Label(form_card, text="修改监听地址、端口、Token 或电源要求后，点击“启动桥接”或“重启桥接”保存并生效。", style="Card.Muted.TLabel").pack(anchor="w", pady=(5, 0))
+        memory_row = ttk.Frame(form, style="Card.TFrame")
+        memory_row.pack(fill="x", pady=(2, 2))
+        ttk.Label(memory_row, text="内存预算", style="Card.TLabel", width=12).pack(side="left")
+        self.memory_budget_entry = ttk.Entry(memory_row, textvariable=self.var_memory_budget, width=10)
+        self.memory_budget_entry.pack(side="left", padx=(0, 6))
+        ttk.Label(memory_row, text="GiB", style="Card.Muted.TLabel").pack(side="left", padx=(0, 4))
+        self._make_button(memory_row, "自动", "Ghost.TButton", self.on_reset_memory_budget).pack(side="left", padx=(0, 10))
+        self.memory_budget_hint = tk.Label(memory_row, text="", background=palette["surface"],
+                                          foreground=palette["text_secondary"], font=self._ui_font(11), anchor="w")
+        self.memory_budget_hint.pack(side="left", fill="x", expand=True)
+        self.var_memory_budget.trace_add("write", lambda *_: self._refresh_memory_budget_hint())
+        self._refresh_memory_budget_hint()
+        ttk.Label(form_card, text="修改监听地址、端口、Token、电源要求或内存预算后，点击“启动桥接”或“重启桥接”保存并生效。", style="Card.Muted.TLabel").pack(anchor="w", pady=(5, 0))
         power_note = tk.Frame(form_card, background=palette["warning_soft"], padx=10, pady=6)
         power_note.pack(fill="x", pady=(6, 0))
         tk.Label(power_note, text="关闭“要求接入电源”后可用电池供电生成，但可能因降频、交换压力或中途休眠而变慢或不稳定，耗时也会明显变长；仅在不方便插电时临时开启。",
                  background=palette["warning_soft"], foreground=palette["warning"], font=self._ui_font(11),
                  wraplength=820, justify="left", anchor="w").pack(fill="x", anchor="w")
+        budget_note = tk.Frame(form_card, background=palette["info_soft"], padx=10, pady=6)
+        budget_note.pack(fill="x", pady=(6, 0))
+        tk.Label(budget_note, text="内存预算参考（上游要求 > 5 GiB 且 ≤ 总内存 − 4 GiB；8bit 推理峰值约 7.3 GiB）：",
+                 background=palette["info_soft"], foreground=palette["info"], font=self._ui_font(11, bold=True),
+                 anchor="w").pack(fill="x", anchor="w")
+        tk.Label(budget_note, text=self._budget_reference_table(),
+                 background=palette["info_soft"], foreground=palette["text_secondary"], font=self._ui_font(11),
+                 wraplength=820, justify="left", anchor="w").pack(fill="x", anchor="w", pady=(2, 0))
+        tk.Label(budget_note, text="数值越小越不容易触发 macOS 内存压力，但可用余量越少、越容易变慢；留空表示按本机内存自动计算。若生成时报 System memory pressure is not normal，请先释放内存并调低预算。",
+                 background=palette["info_soft"], foreground=palette["text_secondary"], font=self._ui_font(11),
+                 wraplength=820, justify="left", anchor="w").pack(fill="x", anchor="w", pady=(3, 0))
 
         address_card = self._make_card(page, padx=16, pady=11, expand=False, fill="x")
         ttk.Label(address_card, textvariable=self.bridge_local_url_var, style="Card.TLabel", font=self._ui_font(12, mono=True)).pack(anchor="w")
@@ -4251,6 +4281,81 @@ class GuiApp:
 
     # ---- 配置与公共 UI 辅助 -----------------------------------------------
 
+    def _machine_memory_gib(self) -> Optional[float]:
+        """读取本机物理内存（GiB）；非 macOS 或读取失败时返回 None。"""
+        if sys.platform != "darwin":
+            return None
+        try:
+            out = subprocess.run(["sysctl", "-n", "hw.memsize"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                 stdin=subprocess.DEVNULL, text=True, timeout=5)
+            value = (out.stdout or "").strip()
+            if value.isdigit():
+                return int(value) / float(1024 ** 3)
+        except Exception:
+            pass
+        try:
+            import psutil
+
+            return psutil.virtual_memory().total / float(1024 ** 3)
+        except Exception:
+            return None
+
+    @staticmethod
+    def _recommended_budget(total_gib: float) -> Optional[float]:
+        """与桥接脚本一致的推荐预算：min(16, 总内存 - 6)，并保证 > 5 且 <= 总内存 - 4。"""
+        upper = total_gib - 4.0
+        budget = min(16.0, total_gib - 6.0)
+        if budget > 5.0 and budget <= upper:
+            return budget
+        if upper > 5.0:
+            return upper
+        return None
+
+    @staticmethod
+    def _budget_reference_table() -> str:
+        """不同内存机器的推荐区间表。"""
+        rows = []
+        for total in (8, 16, 32, 64):
+            recommended = GuiApp._recommended_budget(float(total))
+            upper = total - 4
+            if recommended is None:
+                rows.append(f"{total}GB：内存不足，不建议在本机运行")
+            else:
+                rows.append(f"{total}GB：推荐 {recommended:g}（上限 {upper}）")
+        return "；".join(rows)
+
+    def _refresh_memory_budget_hint(self) -> None:
+        label = getattr(self, "memory_budget_hint", None)
+        if label is None:
+            return
+        total = self._machine_memory_gib()
+        current = self.var_memory_budget.get().strip() if hasattr(self, "var_memory_budget") else ""
+        if total is None:
+            text = "非 macOS 或无法读取内存信息；留空表示自动计算。"
+        else:
+            recommended = self._recommended_budget(total)
+            if current:
+                try:
+                    value = float(current)
+                except ValueError:
+                    value = 0.0
+                upper = total - 4.0
+                if value > 0 and value <= upper and value > 5.0:
+                    text = f"本机 {total:.0f}GB，推荐 {recommended:g}（上限 {upper:g}）；当前 {value:g}"
+                else:
+                    text = f"本机 {total:.0f}GB，推荐 {recommended:g}（上限 {upper:g}）；当前值无效或超限"
+            else:
+                text = f"本机 {total:.0f}GB，推荐 {recommended:g}（上限 {total - 4:g}）；留空 = 自动"
+        label.configure(text=text)
+
+    def on_memory_budget_changed(self) -> None:
+        self._refresh_memory_budget_hint()
+
+    def on_reset_memory_budget(self) -> None:
+        self.var_memory_budget.set("")
+        self._refresh_memory_budget_hint()
+        self.logger.log("内存预算已恢复为自动计算（尚未保存；重启桥接后生效）。", "INFO")
+
     def _apply_config_to_widgets(self) -> None:
         cfg = self.config
         self.var_use_mirrors.set(bool(cfg.get("use_domestic_mirrors", True)))
@@ -4282,6 +4387,10 @@ class GuiApp:
         self.var_bridge_token.set(str(cfg.get("bridge_token", "")))
         if hasattr(self, "var_require_ac"):
             self.var_require_ac.set(bool(cfg.get("require_ac", True)))
+        if hasattr(self, "var_memory_budget"):
+            value = cfg.get("memory_budget_gib", None)
+            self.var_memory_budget.set("" if value in (None, "") else str(value))
+            self._refresh_memory_budget_hint()
         self.cli_path_var.set("CLI 输出：" + str(config_path(cfg, "cli_output_dir")))
         self.bridge_jobs_path_var.set("桥接任务输出：" + str(config_path(cfg, "bridge_jobs_dir") / "*" / "output"))
         self.bridge_local_url_var.set("本机健康检查：" + self.bridge.local_health_url(cfg))
@@ -5298,6 +5407,20 @@ class GuiApp:
         cfg["bridge_token"] = self.var_bridge_token.get()
         if hasattr(self, "var_require_ac"):
             cfg["require_ac"] = bool(self.var_require_ac.get())
+        if hasattr(self, "var_memory_budget"):
+            raw = self.var_memory_budget.get().strip()
+            if raw:
+                try:
+                    budget = float(raw)
+                except ValueError:
+                    messagebox.showerror("内存预算无效", "内存预算必须是数字，例如 10；留空表示自动计算。", parent=self.root)
+                    return False
+                if budget <= 5:
+                    messagebox.showerror("内存预算过小", "上游要求内存预算必须大于 5 GiB。", parent=self.root)
+                    return False
+                cfg["memory_budget_gib"] = budget
+            else:
+                cfg["memory_budget_gib"] = None
         errors = validate_bridge_fields(cfg)
         if errors:
             messagebox.showerror("设置无效", "\n".join("• " + e for e in errors), parent=self.root)
@@ -5526,14 +5649,38 @@ class GuiApp:
         self._refresh_gen_controls()
         self._start_poll(auto=True)
 
+    def _friendly_generation_error(self, message: str) -> str:
+        """把上游常见的可处理错误翻译成中文操作建议。"""
+        text = str(message or "")
+        hints = {
+            "System memory pressure is not normal": (
+                "系统内存压力过高（上游在加载声学模型时熔断）。\n\n"
+                "建议：\n"
+                "1. 关闭占用内存的其他程序（浏览器大量标签、IDE、其他模型程序）；\n"
+                "2. 把“HTTP 桥接 → 内存预算”调小（例如 16GB 机器设 9–10），重启桥接后再试；\n"
+                "3. 若磁盘空闲不多，先清理输出音频与旧任务目录。"),
+            "Memory budget must exceed": (
+                "内存预算不被上游接受。预算必须 > 5 GiB 且 ≤ 总内存 − 4 GiB。\n\n"
+                "请到“HTTP 桥接 → 内存预算”调整，或点“自动”按本机内存计算后重启桥接。"),
+            "AC power is required": (
+                "当前未接入电源，上游要求插电才能生成。\n\n"
+                "请插上电源，或取消“HTTP 桥接 → 生成电源要求”的勾选后重启桥接。"),
+            "Verify and reuse": ("上游校验失败，请查看任务日志中的具体文件缺失项。"),
+        }
+        for key, hint in hints.items():
+            if key in text:
+                return f"{text}\n\n{hint}"
+        return text
+
     def _on_generate_submit_error(self, exc: BaseException) -> None:
         self._submit_inflight = False
         self._end_op()
         message = getattr(exc, "message", str(exc))
+        friendly = self._friendly_generation_error(message)
         self.logger.log(f"提交生成失败：{message}", "ERR")
         self.gen_status_var.set("提交失败：" + str(message))
         self._refresh_gen_controls()
-        messagebox.showerror("提交失败", str(message), parent=self.root)
+        messagebox.showerror("提交失败", friendly, parent=self.root)
 
     def _start_poll(self, auto: bool = False) -> None:
         if self._poll_inflight:
@@ -5723,6 +5870,9 @@ class GuiApp:
             parts = [f"job_id: {job.get('job_id')}", f"status: {job.get('status')}"]
             if job.get("error"):
                 parts.append(f"error: {job.get('error')}")
+                parts.append("")
+                parts.append("----- 处理建议 -----")
+                parts.append(self._friendly_generation_error(str(job.get("error"))))
             if job.get("audio_name"):
                 parts.append(f"audio_name: {job.get('audio_name')}")
             tail = job.get("log_tail") or []

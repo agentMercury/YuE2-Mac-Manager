@@ -33,7 +33,7 @@ READMEFILE = ROOT / "README.md"
 REMOTE = ROOT / "REMOTE_USAGE_FOR_AGENTS.md"
 REQDEV = ROOT / "requirements-dev.txt"
 # 桥接脚本已按新模型目录规范本地演进（独立 VAE 目录 + 可选 --require-ac），不再与旧版上游副本逐字节一致。
-EXPECTED_BRIDGE_SHA256 = "3b19d85a3129d5ab17bdbc17b1d6eb427459cfb00f64c0e4df4913a61bf1475c"
+EXPECTED_BRIDGE_SHA256 = "fd15724a1f0123694413b51d73373285d4060d804c291c88cf899e51c97c0b50"
 FENCE = chr(96) * 3
 
 RESULTS = []
@@ -598,6 +598,21 @@ def check_progress_log_clone(app, tree, source):
           and 'env["MLX_YUE_REQUIRE_AC"] = "1" if cfg.get("require_ac", True) else "0"' in source
           and "要求接入电源（--require-ac，默认开启）" in source)
     bridge_src = BRIDGE.read_text(encoding="utf-8")
+    check("内存：GUI 可设置内存预算并给出 8/16/32/64GB 推荐值",
+          '"memory_budget_gib": None' in source
+          and "self.var_memory_budget = tk.StringVar(value=\"\")" in source
+          and "def _recommended_budget" in source and "def _budget_reference_table" in source
+          and "def _refresh_memory_budget_hint" in source
+          and "on_reset_memory_budget" in source
+          and "内存预算参考（上游要求 > 5 GiB 且 ≤ 总内存 − 4 GiB" in source
+          and "for total in (8, 16, 32, 64):" in source
+          and "GB：内存不足" in source and "GB：推荐" in source)
+    check("内存：生成失败给出内存压力/预算/电源的中文处理建议",
+          "def _friendly_generation_error" in source
+          and "System memory pressure is not normal" in source
+          and "Memory budget must exceed" in source
+          and "AC power is required" in source
+          and "----- 处理建议 -----" in source)
     check("桥接脚本：项目目录旧副本会在启动前自动同步为内置版本",
           "def refresh_bridge_script_if_outdated" in source
           and "def bridge_script_outdated" in source
@@ -607,9 +622,10 @@ def check_progress_log_clone(app, tree, source):
     check("内存：桥接按实际内存推导 --memory-budget-gib（上游要求 >5 且 <= 总内存-4）",
           "def resolve_memory_budget_gib()" in bridge_src
           and "def _system_memory_gib()" in bridge_src
+          and "def recommended_memory_budget_gib(total_gib)" in bridge_src
           and 'MLX_YUE_MEMORY_BUDGET_GIB' in bridge_src
           and "upper = total_gib - 4.0" in bridge_src
-          and "budget = min(16.0, upper)" in bridge_src
+          and "budget = min(16.0, total_gib - MEMORY_HEADROOM_GIB)" in bridge_src
           and 'cmd.extend(["--memory-budget-gib"' in bridge_src
           and 'print("MEMORY_BUDGET_GIB:"' in bridge_src)
     check("电源：桥接脚本按 MLX_YUE_REQUIRE_AC 决定是否传 --require-ac",

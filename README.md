@@ -96,7 +96,15 @@ python3 yue2_mac_manager.py
 
 - “启动桥接”会检查 venv Python、CLI、桥接脚本、模型目录与 VAE 目录，以独立会话启动 `mlx_yue_http_server.py --host … --port …`，环境含 `MLX_ENABLE_TF32=0`、`MLX_YUE_MODEL`、`MLX_YUE_VAE`、`MLX_YUE_CLI`、`MLX_YUE_TOKEN`、`MLX_YUE_REQUIRE_AC`，并轮询 `http://127.0.0.1:<port>/health` 直到 200 或超时。
 - **生成电源要求**：桥接页有“要求接入电源（`--require-ac`，默认开启）”开关。开启时生成命令带 `--require-ac`，未插电会直接报 `AC power is required for an acceptance benchmark`；关闭后桥接通过 `MLX_YUE_REQUIRE_AC=0` 不再传该参数，可用电池供电生成，但可能降频、变慢或中途休眠。改完开关需要“重启桥接”才生效。
-- **内存预算自动适配**：上游 `mlx-yue` 默认 `--memory-budget-gib 16`，但要求该值必须 `> 5` 且 `≤ 总内存 − 4`。16GB 机器上限只有 12 GiB，用默认值会直接报 `Memory budget must exceed 5 GiB and leave 4 GiB OS headroom`。桥接现在会读取 `hw.memsize` 自动推算安全值（16GB → 12 GiB，32GB → 16 GiB），并把 `--memory-budget-gib` 传给 CLI；也可用环境变量 `MLX_YUE_MEMORY_BUDGET_GIB` 手动指定（超出安全上限时会被自动收敛）。桥接日志会打印实际使用的预算值。
+- **内存预算自动适配**：上游 `mlx-yue` 默认 `--memory-budget-gib 16`，但要求该值必须 `> 5` 且 `≤ 总内存 − 4`。16GB 机器上限只有 12 GiB，用默认值会直接报 `Memory budget must exceed 5 GiB and leave 4 GiB OS headroom`。桥接现在会读取 `hw.memsize` 自动推算安全值（`min(16, 总内存 − 6)`：16GB → 10 GiB，32GB → 16 GiB），并把 `--memory-budget-gib` 传给 CLI。
+- **可在界面调整内存预算**：桥接页有「内存预算」输入框（单位 GiB），留空 = 自动计算，点「自动」可一键还原；旁边的文字会显示本机内存、推荐值与上限。参考区间：
+  - 8GB：内存不足，不建议在本机运行
+  - 16GB：推荐 10（上限 12）
+  - 32GB：推荐 16（上限 28）
+  - 64GB：推荐 16（上限 60）
+
+  修改后需**重启桥接**才生效。也可直接用环境变量 `MLX_YUE_MEMORY_BUDGET_GIB` 指定（超限会自动收敛）。数值越小越不容易触发 macOS 内存压力，但可用余量越少、可能更慢。
+- **内存压力友好提示**：生成报 `System memory pressure is not normal` / `Memory budget must exceed` / `AC power is required` 时，界面会给出中文处理建议（释放内存、调低预算、插电或关闭电源要求）。
 - **桥接脚本自动同步**：程序更新后，`~/mlx-Yue/mlx_yue_http_server.py`（安装时复制过去的一份）不会自动更新，导致新功能不生效。管理器现在会在**每次启动桥接前**比对内置副本与磁盘副本的 SHA-256，发现落后就自动覆盖并记录日志；依赖页也会把该项标注为“与内置副本不同”，提示重新安装。
 - “停止桥接”只对确认属于本程序启动的桥接进程组先 `SIGTERM`，超时再 `SIGKILL`。陈旧 PID 或 PID 被其他进程复用时只清理自己的 PID 文件，不发信号。端口被未知进程占用时仅提示，不杀未知进程。
 - 界面显示 PID、运行状态、本机与局域网 `/health`、最新 `bridge.log`；“复制局域网地址”复制 `http://<本机局域网IP>:<端口>`。监听 `127.0.0.1` 时局域网不可达，界面会提示。

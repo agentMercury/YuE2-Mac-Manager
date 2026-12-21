@@ -68,15 +68,39 @@ def _system_memory_gib():
         return None
 
 
-def resolve_memory_budget_gib():
-    """上游要求 memory_budget_gib > 5 且 <= 总内存 - 4 GiB，默认值 16 在 16GB 机器上会直接报错。
+# 上游要求 memory_budget_gib > 5 且 <= 总内存 - 4 GiB，默认值 16 在 16GB 机器上会直接报错。
+# 8bit 推理的模型峰值约 7.3 GiB（BF16 AR 4.33 + NAR 2.93，8bit AR 在切换时释放），
+# 因此这里给系统留出更宽的余量：默认总内存 - 6 GiB，并允许环境变量 / GUI 覆盖。
+MEMORY_HEADROOM_GIB = 6.0
+MEMORY_MIN_GIB = 5.0
 
-    这里按实际内存推算一个安全值：取 min(用户指定, 总内存-4)，并保证 > 5。
+
+def recommended_memory_budget_gib(total_gib):
+    """按机器内存给出推荐预算；total_gib 为 None 时返回 None。"""
+    if not total_gib:
+        return None
+    upper = total_gib - 4.0
+    budget = min(16.0, total_gib - MEMORY_HEADROOM_GIB)
+    if budget > MEMORY_MIN_GIB and budget <= upper:
+        return budget
+    if upper > MEMORY_MIN_GIB:
+        return upper
+    return None
+
+
+def resolve_memory_budget_gib():
+    """返回本次应使用的内存预算（GiB），None 表示不传该参数。
+
+    优先级：MLX_YUE_MEMORY_BUDGET_GIB 环境变量 > 按实际内存自动计算。
+    超出安全上限的值会被自动收敛；低于上游下限 5 GiB 的值视为无效。
     """
     requested = os.environ.get("MLX_YUE_MEMORY_BUDGET_GIB", "").strip()
     total_gib = _system_memory_gib()
     if total_gib is None:
-        return requested or None
+        try:
+            return float(requested) if requested else None
+        except ValueError:
+            return None
     upper = total_gib - 4.0
     if requested:
         try:
@@ -85,14 +109,8 @@ def resolve_memory_budget_gib():
             value = 0.0
         if value > 0:
             budget = min(value, upper)
-            if budget > 5.0:
-                return budget
-            return None
-    # 未指定时按 16 GiB 上限再按总内存收敛
-    budget = min(16.0, upper)
-    if budget > 5.0:
-        return budget
-    return None
+            return budget if budget > MEMORY_MIN_GIB else None
+    return recommended_memory_budget_gib(total_gib)
 
 
 MEMORY_BUDGET_GIB = resolve_memory_budget_gib()
