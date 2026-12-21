@@ -564,6 +564,10 @@ def check_progress_log_clone(app, tree, source):
           and 'self.var_gh_mode = tk.StringVar(value="自动")' in source and 'self.var_gh_custom = tk.StringVar()' in source
           and 'def _on_github_mode_change' in source and 'def _sync_github_prefix_from_form' in source
           and 'state="disabled"' in source and 'state="normal"' in source)
+    check("配置：旧 VAE 路径会从模型目录内的 vae/ 自动迁移到独立目录",
+          "old_vae = config_path(merged, \"model_dir\") / \"vae\"" in source
+          and "new_vae = config_path(defaults, \"vae_dir\")" in source
+          and "merged[\"vae_dir\"] = str(new_vae)" in source)
     check("进度：安装/卸载按步骤推进且完成/失败都有明确百分比",
           "_emit_progress(\"准备开始\", 0.0" in source
           and ("_emit_progress(\"一键安装结束\", 100.0" in source or "log_label = \"一键安装已停止\" if stop_requested else \"一键安装结束\"" in source)

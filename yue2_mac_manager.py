@@ -553,6 +553,12 @@ class ConfigStore:
         for key in defaults:
             if key in loaded and loaded[key] is not None:
                 merged[key] = loaded[key]
+        # 迁移旧配置：早期版本把 VAE 放在转换模型目录内部的 vae/ 子目录，
+        # 但 mlx-yue 的 verify_conversion() 会把它当成 unexpected 文件。
+        old_vae = config_path(merged, "model_dir") / "vae"
+        new_vae = config_path(defaults, "vae_dir")
+        if Path(str(merged.get("vae_dir", ""))).expanduser() == old_vae:
+            merged["vae_dir"] = str(new_vae)
         return merged
 
     def save_config(self, cfg: Dict[str, Any]) -> None:
