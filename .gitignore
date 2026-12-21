@@ -9,6 +9,11 @@ dist/
 *.log
 *.part
 
+# GitHub App 私钥与本地凭据：绝不提交
+*.private-key.pem
+*-private-key.pem
+*.pem
+
 # 本地运行产物（本项目目录不应提交大模型、输出音频或桥接任务）
 models/
 output/
