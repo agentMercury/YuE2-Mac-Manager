@@ -246,6 +246,47 @@ def file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def sanitize_model_dir_for_mlx_yue(model_dir: Path, vae_dir: Optional[Path], logger: AppLogger) -> None:
+    """清理上游 verify_conversion() 不接受的多余文件（.DS_Store / .cache / 已迁移的旧 vae/）。"""
+    model_dir = Path(model_dir).expanduser()
+    if not model_dir.is_dir():
+        return
+    removed = 0
+    for root, dirs, files in os.walk(model_dir, topdown=False):
+        current = Path(root)
+        for name in files:
+            if name == ".DS_Store":
+                try:
+                    (current / name).unlink()
+                    removed += 1
+                except OSError:
+                    pass
+        keep_dirs = []
+        for name in dirs:
+            path = current / name
+            if name == ".cache":
+                shutil.rmtree(path, ignore_errors=True)
+                removed += 1
+                continue
+            if name == "vae" and current == model_dir:
+                migrated_ok = bool(
+                    vae_dir is not None
+                    and vae_dir.is_dir()
+                    and (vae_dir / "model.safetensors").is_file()
+                    and (vae_dir / "config.json").is_file()
+                )
+                if migrated_ok:
+                    shutil.rmtree(path, ignore_errors=True)
+                    removed += 1
+                    logger.log(f"已清理迁移后的旧 VAE 目录：{path}", "INFO")
+                    continue
+                logger.log(f"发现旧 VAE 目录 {path}，但新 VAE 目录尚不完整，暂不删除以免丢数据。", "WARN")
+            keep_dirs.append(name)
+        dirs[:] = keep_dirs
+    if removed:
+        logger.log(f"已清理模型目录 {model_dir} 中 {removed} 个上游校验不允许的残留项（.DS_Store/.cache/旧 vae）。", "OK")
+
+
 def bundled_bridge_path() -> Path:
     if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
         return Path(getattr(sys, "_MEIPASS")) / "mlx_yue_http_server.py"
@@ -1770,6 +1811,7 @@ class DepManager:
                                              title=f"下载 {dep.name} · {label}", log_env=log_env,
                                              on_output=_model_output)
             self._emit_subprogress(1.0, f"{label} · 下载命令结束")
+            sanitize_model_dir_for_mlx_yue(model_dir, config_path(self.config, "vae_dir"), self.logger)
             if result.ok and self._model_complete(dep.id):
                 self._used_label = label
                 self.logger.log(f"{dep.name} 下载完成并通过存在性校验。", "OK")
@@ -2161,6 +2203,7 @@ class BridgeManager:
             script = project / "mlx_yue_http_server.py"
             model = config_path(cfg, "model_dir")
             vae = config_path(cfg, "vae_dir")
+            sanitize_model_dir_for_mlx_yue(model, vae, self.logger)
             checks = [
                 (python.is_file(), f"虚拟环境解释器不存在：{python}"),
                 (cli.is_file(), f"mlx-yue CLI 不存在：{cli}（请先创建虚拟环境）"),
@@ -5371,6 +5414,7 @@ class GuiApp:
         self._submit_inflight = True
         self.gen_status_var.set("正在提交生成任务……")
         self._refresh_gen_controls()
+        sanitize_model_dir_for_mlx_yue(config_path(self.config, "model_dir"), config_path(self.config, "vae_dir"), self.logger)
         self.logger.log(f"提交生成：style={len(style)} 字符，lyrics={len(lyrics)} 字符，seed={seed}", "INFO")
         self.runner.submit(self.client.submit, style, lyrics, seed, on_done=self._on_generate_submitted,
                            on_error=self._on_generate_submit_error)

@@ -564,6 +564,11 @@ def check_progress_log_clone(app, tree, source):
           and 'self.var_gh_mode = tk.StringVar(value="自动")' in source and 'self.var_gh_custom = tk.StringVar()' in source
           and 'def _on_github_mode_change' in source and 'def _sync_github_prefix_from_form' in source
           and 'state="disabled"' in source and 'state="normal"' in source)
+    check("模型目录：启动/生成/下载后会清理 .DS_Store、.cache 与已迁移旧 vae/",
+          "def sanitize_model_dir_for_mlx_yue" in source
+          and "sanitize_model_dir_for_mlx_yue(model, vae, self.logger)" in source
+          and "sanitize_model_dir_for_mlx_yue(config_path(self.config, \"model_dir\")" in source
+          and "name == \"vae\" and current == model_dir" in source)
     check("配置：旧 VAE 路径会从模型目录内的 vae/ 自动迁移到独立目录",
           "old_vae = config_path(merged, \"model_dir\") / \"vae\"" in source
           and "new_vae = config_path(defaults, \"vae_dir\")" in source
