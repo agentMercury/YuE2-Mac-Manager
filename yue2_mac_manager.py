@@ -1432,7 +1432,7 @@ class DepManager:
                 dep.version = "与内置副本一致"
             else:
                 dep.version = "与内置副本不同"
-                dep.note = "磁盘脚本内容与内置版本不同"
+                dep.note = "磁盘上的桥接脚本是旧版本，功能修复不会生效；请重新安装此依赖"
         except OSError:
             dep.version = "已安装"
 
@@ -1856,6 +1856,32 @@ class DepManager:
         self.logger.log(f"桥接脚本已安装：{target}", "OK")
         return True
 
+    def bridge_script_outdated(self) -> bool:
+        """磁盘上的桥接脚本是否落后于程序内置副本。"""
+        target = config_path(self.config, "project_dir") / "mlx_yue_http_server.py"
+        source = bundled_bridge_path()
+        if not target.is_file() or not source.is_file():
+            return False
+        try:
+            return file_sha256(source) != file_sha256(target)
+        except OSError:
+            return False
+
+    def refresh_bridge_script_if_outdated(self) -> bool:
+        """检测到旧桥接脚本时自动覆盖安装，避免功能修复不生效。"""
+        if not self.bridge_script_outdated():
+            return False
+        source = bundled_bridge_path()
+        target = config_path(self.config, "project_dir") / "mlx_yue_http_server.py"
+        try:
+            shutil.copy2(source, target)
+            os.chmod(target, 0o644)
+        except OSError as exc:
+            self.logger.log(f"自动更新桥接脚本失败：{exc!r}", "ERR")
+            return False
+        self.logger.log(f"检测到桥接脚本为旧版本，已自动更新为内置副本：{target}", "OK")
+        return True
+
     def install_dep(self, dep_id: str) -> bool:
         dep = self.get(dep_id)
         self._used_label = ""
@@ -1990,6 +2016,8 @@ class BridgeManager:
         self._state_lock = threading.RLock()    # 只保护 status 与 PID 文件的短读取，避免界面被启动轮询阻塞
         self._proc: Optional[subprocess.Popen] = None
         self._last_returncode: Optional[int] = None
+        # 启动前同步项目目录里的桥接脚本（程序更新后旧副本不会自动更新）。
+        self.sync_bridge_script: Optional[Callable[[], bool]] = None
 
     @property
     def config(self) -> Dict[str, Any]:
@@ -2205,6 +2233,14 @@ class BridgeManager:
             model = config_path(cfg, "model_dir")
             vae = config_path(cfg, "vae_dir")
             sanitize_model_dir_for_mlx_yue(model, vae, self.logger)
+            # 桥接脚本是安装时复制到项目目录的一份，程序更新不会自动同步；
+            # 这里在启动前检测落后版本并自动覆盖，避免修复不生效。
+            if self.sync_bridge_script is not None:
+                try:
+                    if self.sync_bridge_script():
+                        script = config_path(cfg, "project_dir") / "mlx_yue_http_server.py"
+                except Exception as exc:
+                    self.logger.log(f"检查桥接脚本版本失败：{exc!r}", "WARN")
             checks = [
                 (python.is_file(), f"虚拟环境解释器不存在：{python}"),
                 (cli.is_file(), f"mlx-yue CLI 不存在：{cli}（请先创建虚拟环境）"),
@@ -3118,6 +3154,7 @@ class GuiApp:
         self.dep = DepManager(self.store, self.runner, self.logger, lambda: self.config)
         self.bridge = BridgeManager(self.store, self.runner, self.logger, lambda: self.config)
         self.dep.bridge_running = self.bridge.is_running
+        self.bridge.sync_bridge_script = self.dep.refresh_bridge_script_if_outdated
         self.dep.progress_callback = self._post_manager_progress
         self.uninstall = UninstallManager(self.store, self.runner, self.logger, lambda: self.config, self.bridge, self.dep)
         self.uninstall.progress_callback = self._post_manager_progress

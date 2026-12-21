@@ -598,6 +598,12 @@ def check_progress_log_clone(app, tree, source):
           and 'env["MLX_YUE_REQUIRE_AC"] = "1" if cfg.get("require_ac", True) else "0"' in source
           and "要求接入电源（--require-ac，默认开启）" in source)
     bridge_src = BRIDGE.read_text(encoding="utf-8")
+    check("桥接脚本：项目目录旧副本会在启动前自动同步为内置版本",
+          "def refresh_bridge_script_if_outdated" in source
+          and "def bridge_script_outdated" in source
+          and "self.sync_bridge_script" in source
+          and "self.bridge.sync_bridge_script = self.dep.refresh_bridge_script_if_outdated" in source
+          and "磁盘上的桥接脚本是旧版本" in source)
     check("内存：桥接按实际内存推导 --memory-budget-gib（上游要求 >5 且 <= 总内存-4）",
           "def resolve_memory_budget_gib()" in bridge_src
           and "def _system_memory_gib()" in bridge_src
