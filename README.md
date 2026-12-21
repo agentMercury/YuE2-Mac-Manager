@@ -2,7 +2,6 @@
 
 面向 Apple Silicon Mac 的原生 Tkinter 管理台：管理 `mlx-Yue2-3B 8-bit CLI` 的依赖、国内镜像、HTTP 桥接、生成测试、输出音频与安全卸载，并可在 Mac 上一键打包为 `.app` / `.dmg`。
 
-> **当前交付状态**：源码、构建脚本、说明书与静态自检均在 Windows 工作区 `D:\workspace\YuE2MacManager` 完成。已通过 Python 语法编译、静态结构检查与部分纯逻辑离线测试；**尚未在真实 Mac 上运行窗口、执行 macOS 命令或产出 `.app` / `.dmg`**。Mac 实测需按本文末尾清单完成。
 
 ## 1. 文件一览
 
