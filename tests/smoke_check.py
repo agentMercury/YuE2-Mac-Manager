@@ -33,7 +33,7 @@ READMEFILE = ROOT / "README.md"
 REMOTE = ROOT / "REMOTE_USAGE_FOR_AGENTS.md"
 REQDEV = ROOT / "requirements-dev.txt"
 # 桥接脚本已按新模型目录规范本地演进（独立 VAE 目录 + 可选 --require-ac），不再与旧版上游副本逐字节一致。
-EXPECTED_BRIDGE_SHA256 = "003e62fb2f191d759b116c45941e5deb830a9ba49556b0d3b0d688d9db1bf3c4"
+EXPECTED_BRIDGE_SHA256 = "3b19d85a3129d5ab17bdbc17b1d6eb427459cfb00f64c0e4df4913a61bf1475c"
 FENCE = chr(96) * 3
 
 RESULTS = []
@@ -598,6 +598,14 @@ def check_progress_log_clone(app, tree, source):
           and 'env["MLX_YUE_REQUIRE_AC"] = "1" if cfg.get("require_ac", True) else "0"' in source
           and "要求接入电源（--require-ac，默认开启）" in source)
     bridge_src = BRIDGE.read_text(encoding="utf-8")
+    check("内存：桥接按实际内存推导 --memory-budget-gib（上游要求 >5 且 <= 总内存-4）",
+          "def resolve_memory_budget_gib()" in bridge_src
+          and "def _system_memory_gib()" in bridge_src
+          and 'MLX_YUE_MEMORY_BUDGET_GIB' in bridge_src
+          and "upper = total_gib - 4.0" in bridge_src
+          and "budget = min(16.0, upper)" in bridge_src
+          and 'cmd.extend(["--memory-budget-gib"' in bridge_src
+          and 'print("MEMORY_BUDGET_GIB:"' in bridge_src)
     check("电源：桥接脚本按 MLX_YUE_REQUIRE_AC 决定是否传 --require-ac",
           "REQUIRE_AC = os.environ.get(\"MLX_YUE_REQUIRE_AC\", \"1\")" in bridge_src
           and "if REQUIRE_AC:" in bridge_src and "cmd.append(\"--require-ac\")" in bridge_src

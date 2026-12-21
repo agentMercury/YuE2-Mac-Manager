@@ -47,6 +47,56 @@ CLI = os.environ.get("MLX_YUE_CLI", "mlx-yue")
 TOKEN = os.environ.get("MLX_YUE_TOKEN", "")
 REQUIRE_AC = os.environ.get("MLX_YUE_REQUIRE_AC", "1").strip().lower() not in ("0", "false", "no", "off")
 
+
+def _system_memory_gib():
+    """读取物理内存（GiB）；取不到时返回 None。优先用 sysctl，失败再退回 psutil。"""
+    try:
+        out = subprocess.run(
+            ["sysctl", "-n", "hw.memsize"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL, text=True, timeout=5,
+        )
+        value = (out.stdout or "").strip()
+        if value.isdigit():
+            return int(value) / (1024 ** 3)
+    except Exception:
+        pass
+    try:
+        import psutil
+
+        return psutil.virtual_memory().total / (1024 ** 3)
+    except Exception:
+        return None
+
+
+def resolve_memory_budget_gib():
+    """上游要求 memory_budget_gib > 5 且 <= 总内存 - 4 GiB，默认值 16 在 16GB 机器上会直接报错。
+
+    这里按实际内存推算一个安全值：取 min(用户指定, 总内存-4)，并保证 > 5。
+    """
+    requested = os.environ.get("MLX_YUE_MEMORY_BUDGET_GIB", "").strip()
+    total_gib = _system_memory_gib()
+    if total_gib is None:
+        return requested or None
+    upper = total_gib - 4.0
+    if requested:
+        try:
+            value = float(requested)
+        except ValueError:
+            value = 0.0
+        if value > 0:
+            budget = min(value, upper)
+            if budget > 5.0:
+                return budget
+            return None
+    # 未指定时按 16 GiB 上限再按总内存收敛
+    budget = min(16.0, upper)
+    if budget > 5.0:
+        return budget
+    return None
+
+
+MEMORY_BUDGET_GIB = resolve_memory_budget_gib()
+
 AUDIO_EXTS = (".flac", ".wav", ".mp3", ".m4a", ".ogg")
 JOBS = {}
 JOBS_LOCK = threading.Lock()
@@ -110,6 +160,8 @@ def run_job(job_id, request_data):
         "--precision", "8bit",
         "--offline",
     ]
+    if MEMORY_BUDGET_GIB:
+        cmd.extend(["--memory-budget-gib", ("%g" % MEMORY_BUDGET_GIB)])
     if REQUIRE_AC:
         cmd.append("--require-ac")
     cmd.extend([
@@ -352,6 +404,7 @@ def main():
     print("CLI:", CLI)
     print("TOKEN:", "set" if TOKEN else "not set")
     print("REQUIRE_AC:", "yes" if REQUIRE_AC else "no")
+    print("MEMORY_BUDGET_GIB:", ("%g" % MEMORY_BUDGET_GIB) if MEMORY_BUDGET_GIB else "auto")
     print("JOBS_DIR:", JOBS_DIR)
     print("Listening:", "http://" + args.host + ":" + str(args.port))
 
