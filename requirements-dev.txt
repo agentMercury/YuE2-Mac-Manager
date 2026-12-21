@@ -1,0 +1,2 @@
+# 仅在 Mac 上运行 build_mac_app.sh 时由隔离构建环境安装；运行源码版不需要。
+pyinstaller>=6.10

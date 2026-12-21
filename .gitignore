@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.build-venv/
+build/
+dist/
+.DS_Store
+*.log
+*.part
+
+# 本地运行产物（本项目目录不应提交大模型、输出音频或桥接任务）
+models/
+output/
+mlx_yue_server_jobs/
+.yue2_mac_manager/
