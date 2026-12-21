@@ -526,6 +526,17 @@ def check_docs_and_build(app):
           "MLX_MAC_IP" in remote and "MLX_PORT" in remote and "MLX_TOKEN" in remote and ("http://${MacIp}:${Port}" in remote))
     check("远程说明书：明确完成后 CLI 自动退出/模型内存释放/无需关闭模型、单任务并发与不暴露公网",
           "自动退出" in remote and "释放" in remote and "不需要关闭 mlx-Yue2" in remote and "同一时间只跑一个生成任务" in remote and "公网" in remote)
+    upstream_errors = ["Memory budget must exceed", "System memory pressure is not normal",
+                       "AC power is required", "Converted directory has missing or unexpected files",
+                       "MEMORY_BUDGET_GIB"]
+    absent_upstream = [e for e in upstream_errors if e not in remote]
+    check("远程说明书：收录上游常见错误（内存预算/内存压力/需插电/模型目录校验）与处理步骤",
+          not absent_upstream, str(absent_upstream))
+    check("远程说明书：含提交前预检小节与 VAE 独立目录说明",
+          "## 11.1 提交前预检" in remote and "mlx-yue doctor" in remote
+          and "kern.memorystatus_vm_pressure_level" in remote
+          and "models/mlx-Yue2-3B-vae" in remote
+          and "models/mlx-Yue2-3B/vae/model.safetensors" not in remote)
     python_blocks = re.findall(FENCE + r"python\s*\n(.*?)" + FENCE, remote, flags=re.DOTALL)
     ok_blocks = True
     err_detail = ""

@@ -29,7 +29,7 @@
 - 健康检查：`GET /health`，**不需要 Token**。返回示例：
 
 ```json
-{"ok": true, "service": "mlx-yue-http", "time": "2026-12-20T18:00:00+0800", "model": "/Users/<user>/mlx-Yue/models/mlx-Yue2-3B", "vae": "/Users/<user>/mlx-Yue/models/mlx-Yue2-3B/vae", "cli": ".../mlx-Yue/.venv/bin/mlx-yue", "auth_required": true}
+{"ok": true, "service": "mlx-yue-http", "time": "2026-12-20T18:00:00+0800", "model": "/Users/<user>/mlx-Yue/models/mlx-Yue2-3B", "vae": "/Users/<user>/mlx-Yue/models/mlx-Yue2-3B-vae", "cli": ".../mlx-Yue/.venv/bin/mlx-yue", "auth_required": true}
 ```
 
 - `/health` 200 只表示桥接收请求的 HTTP 线程在运行，不表示模型已加载或机器空闲；模型只在任务生成期间占用内存。
@@ -357,13 +357,37 @@ curl -fsS -H "X-API-Key: $MLX_TOKEN" -o "<本地保存路径>/audio.flac" "$MLX_
 | HTTP 401 `unauthorized` | 缺 `X-API-Key`；Token 错/有空白；Mac 改 Token 重启过；误用了旧 `change-me` | 核对运行中 GUI 的 Token 与 `$Token`/`MLX_TOKEN` 一致；请求头名字精确为 `X-API-Key`，或 `Authorization: Bearer <TOKEN>`；health 响应 `auth_required` 应为 true。修正后重试一次；不要暴力枚举。 |
 | POST 400 `style and lyrics are required` / `seed must be integer` / `invalid json` | 字段缺失、空串、非 UTF-8 编码、seed 非整数 | 确认 JSON UTF-8；`style`、`lyrics` 去空白后非空；seed 传整数（42 而非字符串/小数）；PowerShell 用 `[Text.Encoding]::UTF8.GetBytes($payload)` 发字节。 |
 | POST 返回正常但任务 `failed` | CLI 退出码非 0、模型/VAE/CLI 路径错、缺权重、内存不足、输入导致错误 | 读 `/status/<job_id>` 的 `error` 与 `log_tail`；Mac 查看 `~/mlx-Yue/mlx_yue_server_jobs/<job_id>/run.log` 尾部；确认日志中实际命令的 `--model`、`--vae`、CLI 路径。修复由 Mac 本机 GUI 完成，远程调用方报告原始错误不要自动重交。 |
-| `error` 或日志提示模型/VAE 路径错、文件不存在、缺 safetensors | Mac 模型未下完整或被移动到别处；配置路径与磁盘不一致 | Mac 运行 `ls -lh ~/mlx-Yue/models/mlx-Yue2-3B/ar-8bit.safetensors ~/mlx-Yue/models/mlx-Yue2-3B/nar-bf16.safetensors ~/mlx-Yue/models/mlx-Yue2-3B/vae/model.safetensors ~/mlx-Yue/models/mlx-Yue2-3B/vae/config.json`；在 GUI 依赖页重新下载/检查；确认桥接使用 GUI 保存的 `MLX_YUE_MODEL`、`MLX_YUE_VAE` 后重启。远程调用方无法直接改 Mac 环境。 |
+| `error` 或日志提示模型/VAE 路径错、文件不存在、缺 safetensors | Mac 模型未下完整或被移动到别处；配置路径与磁盘不一致 | Mac 运行 `ls -lh ~/mlx-Yue/models/mlx-Yue2-3B/ar-8bit.safetensors ~/mlx-Yue/models/mlx-Yue2-3B/ar-bf16.safetensors ~/mlx-Yue/models/mlx-Yue2-3B/nar-bf16.safetensors ~/mlx-Yue/models/mlx-Yue2-3B-vae/model.safetensors ~/mlx-Yue/models/mlx-Yue2-3B-vae/config.json`；在 GUI 依赖页重新下载/检查；确认桥接使用 GUI 保存的 `MLX_YUE_MODEL`、`MLX_YUE_VAE` 后重启。远程调用方无法直接改 Mac 环境。 |
+| `Converted directory has missing or unexpected files: missing=[...], unexpected=[...]` | 模型目录被上游严格校验拒绝：缺 `ar-bf16.safetensors` 或许可证文件，或多出 `.DS_Store`、`.cache/`、`vae/` 子目录 | 缺文件：在 GUI 依赖页重新下载 AR 8-bit（会拉取 `conversion.json` 声明的完整文件集）。多文件：GUI 启动桥接或提交生成时会自动清理；仍失败则 Mac 上执行 `find ~/mlx-Yue/models/mlx-Yue2-3B -name .DS_Store -delete` 并删除 `~/mlx-Yue/models/mlx-Yue2-3B/.cache`。**VAE 必须位于 `models/mlx-Yue2-3B-vae`（模型目录之外）**，放在 `models/mlx-Yue2-3B/vae` 会被判定为 unexpected 子目录。 |
+| `ValueError: Memory budget must exceed 5 GiB and leave 4 GiB OS headroom` | 上游默认 `--memory-budget-gib 16`，但要求 `> 5` 且 `≤ 总内存 − 4`；16GB 机器上限只有 12 GiB，用默认值直接被拒 | 由 Mac 操作者在 GUI「HTTP 桥接 → 内存预算」设置（留空 = 自动，16GB 机器推荐 10）并**重启桥接**；也可用环境变量 `MLX_YUE_MEMORY_BUDGET_GIB=10`。参考：8GB 内存不足、16GB 推荐 10（上限 12）、32GB 推荐 16（上限 28）、64GB 推荐 16（上限 60）。 |
+| `MemoryError: System memory pressure is not normal (level=2)` | macOS 内存压力处于警告级（level=2），上游在加载 NAR 声学模型时熔断。16GB 机器同时要装 BF16 AR (4.33GB) + NAR (2.93GB)，峰值约 7.3 GiB | Mac 侧：关闭占内存的其他程序（浏览器大量标签、IDE、其他模型程序）；把「内存预算」调小到 9–10 并重启桥接；清理旧输出音频与任务目录。压力值可在 Mac 上用 `sysctl -n kern.memorystatus_vm_pressure_level` 查看（1=正常，2=警告，4=严重）。处理后由调用方**重新提交一次**，不要在失败任务上重试下载。 |
+| `RuntimeError: AC power is required for an acceptance benchmark` | 未接电源，上游要求插电 | 插上电源后重试；或由 Mac 操作者取消 GUI「HTTP 桥接 → 生成电源要求」的勾选并重启桥接（可电池供电，但可能降频、变慢或中途休眠）。 |
+| 桥接日志已打印 `MEMORY_BUDGET_GIB:`，任务仍报内存错误 | 桥接进程未重启，仍使用旧环境变量与旧预算 | 在 GUI「HTTP 桥接」点「停止桥接」再「启动桥接」；确认日志开头的 `MEMORY_BUDGET_GIB` 与界面设置一致。桥接启动时还会自动把项目目录里过期的 `mlx_yue_http_server.py` 同步为内置副本，日志出现「检测到桥接脚本为旧版本，已自动更新为内置副本」即说明脚本已同步。 |
 | 端口占用/桥接启动失败 | 已有服务或未知进程占用 `<Port>` | Mac 执行 `lsof -nP -iTCP:<Port> -sTCP:LISTEN`；GUI 会提示占用且不会杀未知进程。确认是旧桥接则从 GUI 停止，或选其他端口在 GUI 重启并把调用方 `MLX_PORT` 改为新端口；不要随意 kill 未知进程。 |
 | Mac 本机 health OK，但另一台电脑不通 | macOS 防火墙阻止入站；监听 127.0.0.1；IP 变化；局域网隔离/不同 Wi-Fi 段 | Mac“系统设置 → 网络 → 防火墙”允许 Python/虚拟环境或对应入站；确认 GUI 监听 `0.0.0.0` 且显示局域网地址；Mac `ipconfig getifaddr en0` 查实际 IP；用另一台设备 `curl -v http://<MacIp>:<Port>/health`。只在可信网络开放。 |
 | HTTP 404 `job not found` / `not found` | job_id 拼错；桥接重启导致内存任务表清空；路径错 | 核对 `job_id` 与 `/jobs`；若桥接重启，旧任务不能再经 API 查询/下载，但磁盘 `~/mlx-Yue/mlx_yue_server_jobs/<job_id>/output` 可能仍有音频。确认 Mac 空闲后重新提交新任务。 |
 | HTTP 409 `audio not ready` | 任务未 completed 或音频文件不存在 | 再查 `/status` 等到 completed 且有 `audio_name`/`audio_size`；仍 409 则在 Mac 查看任务 `output/` 与 `run.log`，报告 Mac 操作者。 |
 | 下载中断/文件不完整 | 网络中断、客户端超时过短、磁盘满 | 检查本地磁盘与剩余空间；删除 `.part` 后对同一 job 重试下载，已生成音频仍保留在 Mac；不要重新提交生成任务；校验大小与音频可播放性。 |
 | 任务长时间 `queued`/`running` 无进展 | 模型仍在采样（可能很慢）；内存压力换页；CLI 卡住；日志尾部看真实进度 | 看 `log_tail` 是否持续更新与时间；确认只有一个任务、Mac 内存/交换与 GUI 状态；不要因短时间无响应重复提交。必要时由 Mac 操作者处理，本 API 无终止端点。 |
+
+## 11.1 提交前预检（建议执行一次）
+
+在 Mac 端完成配置后，可在提交任务前先让 Mac 操作者跑一次自检，避免把失败留到提交后才发现：
+
+```bash
+cd ~/mlx-Yue
+source .venv/bin/activate
+mlx-yue doctor --model ~/mlx-Yue/models/mlx-Yue2-3B --vae ~/mlx-Yue/models/mlx-Yue2-3B-vae --verify-hashes
+```
+
+同时确认系统状态：
+
+```bash
+sysctl -n kern.memorystatus_vm_pressure_level   # 1=正常 2=警告 4=严重
+sysctl -n hw.memsize                                # 物理内存，用于核对内存预算
+```
+
+桥接自身的健康检查与预算可在 GUI「HTTP 桥接」页确认，或看 `bridge.log` 开头的 `MEMORY_BUDGET_GIB` 与 `REQUIRE_AC` 两行。
 
 ## 12. 完成后行为
 
