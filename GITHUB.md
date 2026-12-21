@@ -69,8 +69,9 @@ GitHub Desktop 不是 GitHub Apps/Integrations 里的 GitHub App，但它是普�
 3. Homepage URL 可先填你的 GitHub 主页或任意占位 URL。
 4. 取消 Webhook（本地推送不需要）。
 5. 权限设置：
-   - Repository permissions → Contents：选 `Read and write`。
+   - Repository permissions → Contents：选 `Read and write`。这是 push 必须的；如果只给 Read-only，installation token 能列出仓库但 `push=False`，推送会被拒绝。
    - 如果还要建仓库/改仓库设置，再给 Administration：`Read and write`；仅推送已有仓库不需要。
+   - 修改权限后，需要回到 App 的 `Installations` 页面点 `Configure`，确认目标仓库已勾选，并接受新的权限。
 6. Where can this GitHub App be installed? 选 `Only on this account`。
 7. 创建后记下 **App ID**。
 8. 在 App 页面 → `Private keys` → `Generate a private key`，下载 `.pem` 文件。这个私钥不要提交进仓库。
