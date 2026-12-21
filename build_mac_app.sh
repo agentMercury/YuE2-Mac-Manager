@@ -1,13 +1,31 @@
 #!/bin/bash
 # build_mac_app.sh — 在 Apple Silicon Mac 上一键构建 YuE2 Mac Manager 的 .app 与 .dmg（默认未签名自用版）。
-# 用法：bash build_mac_app.sh
+#
+# 用法：
+#   bash build_mac_app.sh
+#   ./build_mac_app.sh
+#   sh build_mac_app.sh
+#
+# 兼容性：仅使用 bash 3.2（macOS 自带 /bin/bash）支持的语法；
+# 不使用 ${BASH_SOURCE[0]}、数组关联、${var^^}、mapfile 等新特性，
+# 因此在 sh / zsh 下调用也不会出现 bad substitution。
+#
 # 可选环境变量：
 #   PYTHON_BIN                指定带 tkinter 的原生 arm64 python3（默认 python3）
 #   PIP_INDEX_URL             构建期 PyInstaller 的 pip 源（默认清华 PyPI 镜像）
 #   BUILD_FALLBACK_TO_OFFICIAL=0  关闭 pip 镜像失败后回退官方 PyPI（默认 1，开启）
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# 定位脚本所在目录：优先 $0，回退到 BASH_SOURCE，最后回退到当前目录。
+# 不使用 ${BASH_SOURCE[0]}，以兼容 bash 3.2 与 sh/zsh 调用。
+SCRIPT_SOURCE="$0"
+if [ -n "${BASH_SOURCE+x}" ]; then
+  SCRIPT_SOURCE="${BASH_SOURCE}"
+fi
+ROOT="$(cd "$(dirname "$SCRIPT_SOURCE")" 2>/dev/null && pwd || pwd)"
+if [ ! -f "$ROOT/yue2_mac_manager.py" ]; then
+  ROOT="$(pwd)"
+fi
 APP_NAME="YuE2 Mac Manager"
 DIST_DIR="$ROOT/dist"
 BUILD_ROOT="$ROOT/build"
@@ -27,6 +45,9 @@ BUILD_FALLBACK_TO_OFFICIAL="${BUILD_FALLBACK_TO_OFFICIAL:-1}"
 
 step() { printf '\n==> %s\n' "$*"; }
 fail() { printf '\n[构建失败] %s\n' "$*" >&2; exit 1; }
+
+# 取第 N 个命令行参数（bash 3.2 没有 ${var^^} 等写法，这里显式实现）。
+lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 
 step "检查宿主机与源码"
 if [ "$(uname -s)" != "Darwin" ]; then
@@ -50,6 +71,8 @@ for f in "$SOURCE" "$BRIDGE" "$APP_ICON" "$PNG_ICON" "$REQ" "$ROOT/README.md" "$
   [ -f "$f" ] || fail "缺少构建所需文件：$f"
 done
 command -v hdiutil >/dev/null 2>&1 || fail "未找到 hdiutil（macOS 自带工具）。"
+command -v ditto >/dev/null 2>&1 || fail "未找到 ditto（macOS 自带工具）。"
+echo "Shell：${BASH_VERSION:-sh}"
 echo "Python：$PYTHON_BIN（$PY_VER，$PY_ARCH）"
 
 step "准备隔离构建环境并安装 PyInstaller"
@@ -66,7 +89,7 @@ fi
 if "$VENV_PY" -m pip install --disable-pip-version-check --index-url "$PIP_INDEX_URL" -r "$REQ"; then
   echo "PyInstaller 安装成功（源：$PIP_INDEX_URL）"
 else
-  if [ "$BUILD_FALLBACK_TO_OFFICIAL" = "1" ]; then
+  if [ "$(lower "$BUILD_FALLBACK_TO_OFFICIAL")" = "1" ]; then
     echo "镜像源安装 PyInstaller 失败，回退官方 PyPI：https://pypi.org/simple" >&2
     "$VENV_PY" -m pip install --disable-pip-version-check --index-url https://pypi.org/simple -r "$REQ" \
       || fail "PyInstaller 安装失败（国内镜像与官方源均失败）。请检查网络或手动设置 PIP_INDEX_URL。"
@@ -80,7 +103,8 @@ echo "构建期依赖来源：$PIP_SOURCE"
 
 step "清理上次构建产物"
 mkdir -p "$DIST_DIR" "$BUILD_ROOT"
-rm -rf "$PYI_WORK" "$STAGE_DIR" "$BUILD_ROOT/$APP_NAME.spec" "$APP_PATH" "$DMG_PATH"
+rm -rf "$PYI_WORK" "$STAGE_DIR" "$APP_PATH" "$DMG_PATH"
+rm -f "$BUILD_ROOT/$APP_NAME.spec"
 
 step "PyInstaller 生成 $APP_NAME.app"
 "$VENV_PY" -m PyInstaller \
@@ -101,6 +125,7 @@ step "PyInstaller 生成 $APP_NAME.app"
 step "组装 DMG 暂存目录（应用 + Applications 快捷方式）"
 mkdir -p "$STAGE_DIR"
 ditto "$APP_PATH" "$STAGE_DIR/$APP_NAME.app"
+rm -f "$STAGE_DIR/Applications"
 ln -s /Applications "$STAGE_DIR/Applications"
 
 step "hdiutil 生成压缩 DMG"

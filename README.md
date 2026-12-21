@@ -165,6 +165,8 @@ bash build_mac_app.sh
 
 成功后会打印两个产物的绝对路径。构建中间文件位于 `build/`、`.build-venv/`，可删除后重建。默认不做 Apple Developer ID 签名与公证，无需开发者账号，属于未签名/自用版本；如未来有开发者账号可再加签名公证。
 
+**Shell 兼容性**：脚本只使用 bash 3.2（macOS 自带 `/bin/bash`）支持的语法，不使用 `${BASH_SOURCE[0]}`、`mapfile`、关联数组、`${var^^}` 等新特性，因此 `bash build_mac_app.sh`、`./build_mac_app.sh`、`sh build_mac_app.sh` 都能正常解析，不会出现 `bad substitution`。脚本目录定位使用 `$0` 与 `${BASH_SOURCE+x}` 组合，兼容从任意工作目录调用；构建期会打印实际使用的 Shell 版本便于排查。
+
 ## 12. 安装 DMG 与首次打开
 
 1. 双击 `dist/YuE2 Mac Manager.dmg`。

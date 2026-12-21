@@ -477,8 +477,30 @@ def check_docs_and_build(app):
     if bash:
         cp = subprocess.run([bash, "-n", BUILD.name], cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         check("构建脚本：bash -n 语法检查通过", cp.returncode == 0, cp.stderr.strip())
+        sh_bin = shutil.which("sh") or shutil.which("dash")
+        if sh_bin:
+            cp_sh = subprocess.run([sh_bin, "-n", BUILD.name], cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            check("构建脚本：sh -n 语法检查通过（POSIX shell 可解析）", cp_sh.returncode == 0, cp_sh.stderr.strip())
+        else:
+            print("  [SKIP] 构建脚本：当前 PATH 无 sh/dash，跳过 POSIX shell 解析检查")
     else:
         print("  [SKIP] 构建脚本：当前 PATH 无 bash，跳过 bash -n")
+    # bash 3.2（macOS 自带 /bin/bash）兼容：不得使用 ${BASH_SOURCE[0]} 等新语法。
+    code_only = "\n".join(line for line in build.splitlines() if not line.lstrip().startswith("#"))
+    incompatible = {
+        "${BASH_SOURCE[0]}": "BASH_SOURCE 数组下标",
+        "mapfile": "mapfile",
+        "readarray": "readarray",
+        "declare -A": "关联数组",
+        "local -n": "nameref",
+    }
+    used_bad = [name for token, name in incompatible.items() if token in code_only]
+    check("构建脚本：不使用 bash 3.2 不支持的语法（${BASH_SOURCE[0]}、mapfile、关联数组等）",
+          not used_bad, str(used_bad))
+    check("构建脚本：脚本目录定位兼容 bash 3.2 与 sh/zsh 调用",
+          'SCRIPT_SOURCE="$0"' in code_only and '${BASH_SOURCE+x}' in code_only
+          and 'dirname "$SCRIPT_SOURCE"' in code_only
+          and '${BASH_SOURCE[0]}' not in code_only)
 
     readme_topics = ["运行源码版", "国内镜像", "安装全部依赖", "HTTP 桥接", "生成测试", "输出目录", "卸载", "build_mac_app.sh",
                      ".dmg", "/Applications", "xattr -dr com.apple.quarantine", "为什么没有", "REMOTE_USAGE_FOR_AGENTS.md", "未签名"]
