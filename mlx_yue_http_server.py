@@ -42,9 +42,10 @@ JOBS_DIR = BASE_DIR / "mlx_yue_server_jobs"
 JOBS_DIR.mkdir(parents=True, exist_ok=True)
 
 MODEL = os.environ.get("MLX_YUE_MODEL", str(BASE_DIR / "models" / "mlx-Yue2-3B"))
-VAE = os.environ.get("MLX_YUE_VAE", str(BASE_DIR / "models" / "mlx-Yue2-3B" / "vae"))
+VAE = os.environ.get("MLX_YUE_VAE", str(BASE_DIR / "models" / "mlx-Yue2-3B-vae"))
 CLI = os.environ.get("MLX_YUE_CLI", "mlx-yue")
 TOKEN = os.environ.get("MLX_YUE_TOKEN", "")
+REQUIRE_AC = os.environ.get("MLX_YUE_REQUIRE_AC", "1").strip().lower() not in ("0", "false", "no", "off")
 
 AUDIO_EXTS = (".flac", ".wav", ".mp3", ".m4a", ".ogg")
 JOBS = {}
@@ -108,9 +109,12 @@ def run_job(job_id, request_data):
         "--vae", VAE,
         "--precision", "8bit",
         "--offline",
-        "--require-ac",
-        "--output", str(output_dir),
     ]
+    if REQUIRE_AC:
+        cmd.append("--require-ac")
+    cmd.extend([
+        "--output", str(output_dir),
+    ])
 
     env = os.environ.copy()
     env["MLX_ENABLE_TF32"] = "0"
@@ -347,6 +351,7 @@ def main():
     print("VAE:", VAE)
     print("CLI:", CLI)
     print("TOKEN:", "set" if TOKEN else "not set")
+    print("REQUIRE_AC:", "yes" if REQUIRE_AC else "no")
     print("JOBS_DIR:", JOBS_DIR)
     print("Listening:", "http://" + args.host + ":" + str(args.port))
 

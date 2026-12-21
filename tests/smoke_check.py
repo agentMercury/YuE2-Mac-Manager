@@ -32,7 +32,8 @@ BUILD = ROOT / "build_mac_app.sh"
 READMEFILE = ROOT / "README.md"
 REMOTE = ROOT / "REMOTE_USAGE_FOR_AGENTS.md"
 REQDEV = ROOT / "requirements-dev.txt"
-EXPECTED_BRIDGE_SHA256 = "61f4b06c193a3787d4e019b5e6b5bb88792fca2f8fd99e4008f787cef0b97747"
+# 桥接脚本已按新模型目录规范本地演进（独立 VAE 目录 + 可选 --require-ac），不再与旧版上游副本逐字节一致。
+EXPECTED_BRIDGE_SHA256 = "003e62fb2f191d759b116c45941e5deb830a9ba49556b0d3b0d688d9db1bf3c4"
 FENCE = chr(96) * 3
 
 RESULTS = []
@@ -569,6 +570,16 @@ def check_progress_log_clone(app, tree, source):
           and "sanitize_model_dir_for_mlx_yue(model, vae, self.logger)" in source
           and "sanitize_model_dir_for_mlx_yue(config_path(self.config, \"model_dir\")" in source
           and "name == \"vae\" and current == model_dir" in source)
+    check("电源：生成电源要求开关可配置并透传到桥接 require-ac",
+          '"require_ac": True' in source
+          and "self.var_require_ac = tk.BooleanVar(value=True)" in source
+          and 'env["MLX_YUE_REQUIRE_AC"] = "1" if cfg.get("require_ac", True) else "0"' in source
+          and "要求接入电源（--require-ac，默认开启）" in source)
+    bridge_src = BRIDGE.read_text(encoding="utf-8")
+    check("电源：桥接脚本按 MLX_YUE_REQUIRE_AC 决定是否传 --require-ac",
+          "REQUIRE_AC = os.environ.get(\"MLX_YUE_REQUIRE_AC\", \"1\")" in bridge_src
+          and "if REQUIRE_AC:" in bridge_src and "cmd.append(\"--require-ac\")" in bridge_src
+          and 'print("REQUIRE_AC:", "yes" if REQUIRE_AC else "no")' in bridge_src)
     check("配置：旧 VAE 路径会从模型目录内的 vae/ 自动迁移到独立目录",
           "old_vae = config_path(merged, \"model_dir\") / \"vae\"" in source
           and "new_vae = config_path(defaults, \"vae_dir\")" in source

@@ -536,6 +536,7 @@ def default_config(home: Optional[Path] = None) -> Dict[str, Any]:
         "bridge_host": "0.0.0.0",
         "bridge_port": 8765,
         "bridge_token": secrets.token_urlsafe(24),
+    "require_ac": True,
         "use_domestic_mirrors": True,
         "fallback_to_official": True,
         "pypi_index_url": PYPI_MIRROR_DEFAULT,
@@ -2231,10 +2232,11 @@ class BridgeManager:
                 env["MLX_YUE_VAE"] = str(vae)
                 env["MLX_YUE_CLI"] = str(cli)
                 env["MLX_YUE_TOKEN"] = token
+                env["MLX_YUE_REQUIRE_AC"] = "1" if cfg.get("require_ac", True) else "0"
                 argv = [str(python), str(script), "--host", host, "--port", str(port)]
                 self.logger.log("任务：启动 HTTP 桥接", "CMD")
                 self.logger.log("$ " + shlex.join(argv), "CMD")
-                for key in ("MLX_ENABLE_TF32", "MLX_YUE_MODEL", "MLX_YUE_VAE", "MLX_YUE_CLI", "MLX_YUE_TOKEN"):
+                for key in ("MLX_ENABLE_TF32", "MLX_YUE_MODEL", "MLX_YUE_VAE", "MLX_YUE_CLI", "MLX_YUE_TOKEN", "MLX_YUE_REQUIRE_AC"):
                     shown = "***" if key == "MLX_YUE_TOKEN" and token else env[key]
                     self.logger.log(f"  {key}={shown}", "ENV")
                 self.logger.log(f"  HF_ENDPOINT={env.get('HF_ENDPOINT', '')}", "ENV")
@@ -3890,6 +3892,7 @@ class GuiApp:
         self.var_bridge_port = tk.StringVar()
         self.var_bridge_token = tk.StringVar()
         self.var_token_visible = tk.BooleanVar(value=False)
+        self.var_require_ac = tk.BooleanVar(value=True)
         self.bridge_local_url_var = tk.StringVar()
         self.bridge_lan_url_var = tk.StringVar()
 
@@ -3928,7 +3931,17 @@ class GuiApp:
         self.token_entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
         self._make_button(token_row, "随机生成", "Secondary.TButton", self.on_random_token).pack(side="left", padx=(0, 8))
         ttk.Checkbutton(token_row, text="显示 Token", variable=self.var_token_visible, command=self.on_toggle_token, style="Card.TCheckbutton").pack(side="left")
-        ttk.Label(form_card, text="修改监听地址、端口或 Token 后，点击“启动桥接”或“重启桥接”保存并生效。", style="Card.Muted.TLabel").pack(anchor="w", pady=(5, 0))
+        power_row = ttk.Frame(form, style="Card.TFrame")
+        power_row.pack(fill="x", pady=(2, 2))
+        ttk.Label(power_row, text="生成电源要求", style="Card.TLabel", width=12).pack(side="left")
+        ttk.Checkbutton(power_row, text="要求接入电源（--require-ac，默认开启）",
+                        variable=self.var_require_ac, style="Card.TCheckbutton").pack(side="left")
+        ttk.Label(form_card, text="修改监听地址、端口、Token 或电源要求后，点击“启动桥接”或“重启桥接”保存并生效。", style="Card.Muted.TLabel").pack(anchor="w", pady=(5, 0))
+        power_note = tk.Frame(form_card, background=palette["warning_soft"], padx=10, pady=6)
+        power_note.pack(fill="x", pady=(6, 0))
+        tk.Label(power_note, text="关闭“要求接入电源”后可用电池供电生成，但可能因降频、交换压力或中途休眠而变慢或不稳定，耗时也会明显变长；仅在不方便插电时临时开启。",
+                 background=palette["warning_soft"], foreground=palette["warning"], font=self._ui_font(11),
+                 wraplength=820, justify="left", anchor="w").pack(fill="x", anchor="w")
 
         address_card = self._make_card(page, padx=16, pady=11, expand=False, fill="x")
         ttk.Label(address_card, textvariable=self.bridge_local_url_var, style="Card.TLabel", font=self._ui_font(12, mono=True)).pack(anchor="w")
@@ -4230,6 +4243,8 @@ class GuiApp:
         self.var_bridge_host.set(str(cfg.get("bridge_host", "0.0.0.0")))
         self.var_bridge_port.set(str(cfg.get("bridge_port", 8765)))
         self.var_bridge_token.set(str(cfg.get("bridge_token", "")))
+        if hasattr(self, "var_require_ac"):
+            self.var_require_ac.set(bool(cfg.get("require_ac", True)))
         self.cli_path_var.set("CLI 输出：" + str(config_path(cfg, "cli_output_dir")))
         self.bridge_jobs_path_var.set("桥接任务输出：" + str(config_path(cfg, "bridge_jobs_dir") / "*" / "output"))
         self.bridge_local_url_var.set("本机健康检查：" + self.bridge.local_health_url(cfg))
@@ -5244,6 +5259,8 @@ class GuiApp:
             messagebox.showerror("设置无效", "端口必须是 1–65535 的整数。", parent=self.root)
             return False
         cfg["bridge_token"] = self.var_bridge_token.get()
+        if hasattr(self, "var_require_ac"):
+            cfg["require_ac"] = bool(self.var_require_ac.get())
         errors = validate_bridge_fields(cfg)
         if errors:
             messagebox.showerror("设置无效", "\n".join("• " + e for e in errors), parent=self.root)

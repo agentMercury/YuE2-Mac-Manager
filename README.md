@@ -8,7 +8,7 @@
 | 文件 | 用途 |
 |---|---|
 | `yue2_mac_manager.py` | Tkinter GUI 单文件主程序，运行源码版直接执行它 |
-| `mlx_yue_http_server.py` | HTTP 桥接脚本（现有脚本原样副本）；GUI“安装 HTTP 桥接脚本”会把它复制到 `~/mlx-Yue/` |
+| `mlx_yue_http_server.py` | HTTP 桥接脚本（协议与旧版一致，已按新模型目录规范调整 VAE 默认路径并支持可选 `--require-ac`）；GUI“安装 HTTP 桥接脚本”会把它复制到 `~/mlx-Yue/` |
 | `mlx-yue-http-bridge-guide.md` | 原桥接说明副本，供离线参考 |
 | `build_mac_app.sh` | Mac 上一键构建 `.app` 与 `.dmg` |
 | `requirements-dev.txt` | 构建期依赖（PyInstaller），运行源码版不需要 |
@@ -94,7 +94,8 @@ python3 yue2_mac_manager.py
 
 打开“④ HTTP 桥接”。默认监听 `0.0.0.0:8765`，Token 首次随机生成并保存在 `config.json`（权限 0600），界面默认遮罩显示，可点“显示 Token”或“随机生成”。修改监听地址、端口或 Token 后，点击“启动桥接”或“重启桥接”保存并生效。
 
-- “启动桥接”会检查 venv Python、CLI、桥接脚本、模型目录与 VAE 目录，以独立会话启动 `mlx_yue_http_server.py --host … --port …`，环境含 `MLX_ENABLE_TF32=0`、`MLX_YUE_MODEL`、`MLX_YUE_VAE`、`MLX_YUE_CLI`、`MLX_YUE_TOKEN`，并轮询 `http://127.0.0.1:<port>/health` 直到 200 或超时。
+- “启动桥接”会检查 venv Python、CLI、桥接脚本、模型目录与 VAE 目录，以独立会话启动 `mlx_yue_http_server.py --host … --port …`，环境含 `MLX_ENABLE_TF32=0`、`MLX_YUE_MODEL`、`MLX_YUE_VAE`、`MLX_YUE_CLI`、`MLX_YUE_TOKEN`、`MLX_YUE_REQUIRE_AC`，并轮询 `http://127.0.0.1:<port>/health` 直到 200 或超时。
+- **生成电源要求**：桥接页有“要求接入电源（`--require-ac`，默认开启）”开关。开启时生成命令带 `--require-ac`，未插电会直接报 `AC power is required for an acceptance benchmark`；关闭后桥接通过 `MLX_YUE_REQUIRE_AC=0` 不再传该参数，可用电池供电生成，但可能降频、变慢或中途休眠。改完开关需要“重启桥接”才生效。
 - “停止桥接”只对确认属于本程序启动的桥接进程组先 `SIGTERM`，超时再 `SIGKILL`。陈旧 PID 或 PID 被其他进程复用时只清理自己的 PID 文件，不发信号。端口被未知进程占用时仅提示，不杀未知进程。
 - 界面显示 PID、运行状态、本机与局域网 `/health`、最新 `bridge.log`；“复制局域网地址”复制 `http://<本机局域网IP>:<端口>`。监听 `127.0.0.1` 时局域网不可达，界面会提示。
 - 第一版不接 launchd、不做开机常驻；桥接只是本机 HTTP 收请求并拉起 CLI 子进程。
@@ -215,7 +216,7 @@ Mac 启动桥接后，在 Windows/其他局域网电脑访问 `http://<Mac局域
 Windows 工作区实际执行（详见 `tests/smoke_check.py`）：
 
 - `python -m py_compile` 编译主程序、桥接副本、自检脚本；`bash -n` 检查构建脚本语法。
-- 静态/结构自检（当前 **101/101 项通过**）：10 项依赖 id 唯一、界面 command/回调绑定均有方法实现、AST 检查未定义名称、镜像入口与托管环境变量存在、业务网络地址不由依赖函数硬编码、桥接副本与源一致、远程说明书必需章节齐全；并断言 Studio Light 调色板、clam 主题、无第三方 UI 依赖、八页注册与 `_show_page` 导航、已移除旧 Notebook、日志着色标签、进度条、滚动页、Dock 自动展开与卸载危险区；另覆盖安装/卸载进度回调、日志自动跟随后端、克隆多镜像与归档兜底。
+- 静态/结构自检（当前 **103/103 项通过**）：10 项依赖 id 唯一、界面 command/回调绑定均有方法实现、AST 检查未定义名称、镜像入口与托管环境变量存在、业务网络地址不由依赖函数硬编码、远程说明书必需章节齐全；并断言 Studio Light 调色板、clam 主题、无第三方 UI 依赖、八页注册与 `_show_page` 导航、已移除旧 Notebook、日志着色标签、进度条、滚动页、Dock 自动展开与卸载危险区；另覆盖安装/卸载进度回调、日志自动跟随后端、克隆多镜像与归档兜底。
 - 在临时目录离线验证随机 Token、配置原子保存/损坏备份、环境变量国内/官方/回退、文件名清洗、音频扫描与越界删除拒绝、卸载计划去重与临时目录内删除行为。
 - 在 Windows 上做了隐藏真实 Tk 窗口冒烟：临时主目录实例化新版 `GuiApp`，确认八页/侧栏注册、真实鼠标事件点击切页与 `Ctrl+1…8` 快捷键、激活态颜色、逐页 Canvas 滚动与最小尺寸、Dock 收起/展开、依赖/任务行标签、镜像探测结果着色、日志过滤与按级别着色、生成进度条启停、卸载估算、头部/侧栏状态胶囊与关闭流程。另用桥接脚本副本 + 临时伪 CLI 在本机回环实际跑通 `BridgeClient` 的 `/health`、提交、轮询、下载重名处理、401/400/404 错误映射及输出扫描。
 - 这些验证只覆盖跨平台逻辑、控件构造与可见窗口事件，不代替真实 Mac 上的原生渲染、字体观感与真实 `mlx-yue` 推理验收。
