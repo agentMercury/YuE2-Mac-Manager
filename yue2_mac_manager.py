@@ -299,6 +299,12 @@ def bundled_runner_path() -> Path:
     return Path(__file__).resolve().parent / "mlx_yue_runner.py"
 
 
+def bundled_sitecustomize_path() -> Path:
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return Path(getattr(sys, "_MEIPASS")) / "sitecustomize.py"
+    return Path(__file__).resolve().parent / "sitecustomize.py"
+
+
 def bundled_icon_path() -> Path:
     if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
         return Path(getattr(sys, "_MEIPASS")) / "AppIcon_1024.png"
@@ -1901,22 +1907,30 @@ class DepManager:
         return True
 
     def _sync_runner_to_project(self) -> bool:
-        """同步 mlx_yue_runner.py（内存压力放宽包装器）到项目目录。"""
-        source = bundled_runner_path()
-        if not source.is_file():
-            return False
-        target = config_path(self.config, "project_dir") / "mlx_yue_runner.py"
-        try:
-            if target.is_file() and file_sha256(source) == file_sha256(target):
-                return True
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, target)
-            os.chmod(target, 0o644)
-            self.logger.log(f"已同步内存压力 runner：{target}", "OK")
-            return True
-        except OSError as exc:
-            self.logger.log(f"同步内存压力 runner 失败：{exc!r}", "WARN")
-            return False
+        """同步内存压力放宽相关文件到项目目录。
+
+        - mlx_yue_runner.py：包装器通道（作为 sys.executable 显式调用）；
+        - sitecustomize.py：sitecustomize 通道（通过 PYTHONPATH 自动加载，
+          不依赖桥接脚本是否为新版，作为 runner 失效时的兜底）。
+        """
+        ok = True
+        project = config_path(self.config, "project_dir")
+        for source, name in ((bundled_runner_path(), "mlx_yue_runner.py"),
+                             (bundled_sitecustomize_path(), "sitecustomize.py")):
+            if not source.is_file():
+                continue
+            target = project / name
+            try:
+                if target.is_file() and file_sha256(source) == file_sha256(target):
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, target)
+                os.chmod(target, 0o644)
+                self.logger.log(f"已同步内存压力放宽文件：{target}", "OK")
+            except OSError as exc:
+                self.logger.log(f"同步 {name} 失败：{exc!r}", "WARN")
+                ok = False
+        return ok
 
     def install_dep(self, dep_id: str) -> bool:
         dep = self.get(dep_id)

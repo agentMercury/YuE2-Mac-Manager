@@ -207,6 +207,23 @@ def run_job(job_id, request_data):
 
     env = os.environ.copy()
     env["MLX_ENABLE_TF32"] = "0"
+    env["MLX_YUE_MAX_PRESSURE_LEVEL"] = MAX_PRESSURE_LEVEL
+    env["MLX_YUE_PRESSURE_RELAXED_LOG"] = "1"
+    # 双保险：把项目目录加入 PYTHONPATH，使 mlx-yue 子进程启动时自动导入
+    # 项目内的 sitecustomize.py，从而打上内存压力补丁（不依赖桥接脚本是否为新版）。
+    existing_pythonpath = env.get("PYTHONPATH", "")
+    parts = [p for p in existing_pythonpath.split(os.pathsep) if p]
+    if str(BASE_DIR) not in parts:
+        parts.insert(0, str(BASE_DIR))
+    env["PYTHONPATH"] = os.pathsep.join(parts)
+
+    print("COMMAND:", " ".join(cmd), flush=True)
+    print("MAX_PRESSURE_LEVEL:", MAX_PRESSURE_LEVEL, flush=True)
+    print("RUNNER_USED:", "yes" if use_runner else "no", flush=True)
+    if use_runner:
+        print("RUNNER_PATH:", runner, flush=True)
+    else:
+        print("WARN: 内存压力放宽未生效（缺少 runner 或等级为 1）", flush=True)
 
     update_job(job_id, status="running", started_at=now(), command=cmd)
     try:

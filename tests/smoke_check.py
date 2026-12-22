@@ -33,8 +33,9 @@ READMEFILE = ROOT / "README.md"
 REMOTE = ROOT / "REMOTE_USAGE_FOR_AGENTS.md"
 REQDEV = ROOT / "requirements-dev.txt"
 RUNNER = ROOT / "mlx_yue_runner.py"
+SCUSTOM = ROOT / "sitecustomize.py"
 # 桥接脚本已按新模型目录规范本地演进（独立 VAE 目录 + 可选 --require-ac），不再与旧版上游副本逐字节一致。
-EXPECTED_BRIDGE_SHA256 = "31099a2c9f9fe0fc4216341c2188d948fa5e7f1b346e31e12382ff0da71e07bd"
+EXPECTED_BRIDGE_SHA256 = "12b8a41550c50283d27583cf897b363cec088a07eb207f430043ffaf794dd7e5"
 FENCE = chr(96) * 3
 
 RESULTS = []
@@ -640,6 +641,18 @@ def check_progress_log_clone(app, tree, source):
           and "def _sync_runner_to_project" in source
           and 'sys.executable, runner,\n            "generate",' in bridge_src
           and '找不到 %s，内存压力放宽未生效' in bridge_src)
+    sc_src = SCUSTOM.read_text(encoding="utf-8")
+    check("内存压力：sitecustomize 兜底通道可在 Python 启动时自动打补丁",
+          "sitecustomize.py" in source and "def bundled_sitecustomize_path" in source
+          and "bundled_sitecustomize_path(), \"sitecustomize.py\"" in source
+          and 'env["PYTHONPATH"] = os.pathsep.join(parts)' in bridge_src
+          and 'env["PYTHONPATH"]' in bridge_src
+          and "measure.GPUExecution._check_sample = _check_sample" in sc_src
+          and "relaxed[\"system_memory_pressure_level\"] = 1" in sc_src)
+    check("内存压力：任务日志输出 runner/压力等级自诊断",
+          'print("RUNNER_USED:", "yes" if use_runner else "no", flush=True)' in bridge_src
+          and 'print("MAX_PRESSURE_LEVEL:", MAX_PRESSURE_LEVEL, flush=True)' in bridge_src
+          and "内存压力放宽未生效" in bridge_src)
     check("内存压力：runner 只放宽压力判定，其余上游检查保持不变",
           "return original(self, relaxed)" in runner_src
           and "original(self, sample)" in runner_src
