@@ -639,6 +639,10 @@ def check_progress_log_clone(app, tree, source):
           and "original(self, sample)" in runner_src
           and "def _install_patch(level: int)" in runner_src
           and "if level <= 1:" in runner_src)
+    check("桥接启动：Popen 必须在日志文件 with 块内，避免 closed file",
+          '                    self._start_caffeinate()\n                    proc = subprocess.Popen(' in source
+          and 'stdout=log_handle, stderr=subprocess.STDOUT' in source
+          and '                with open(self.store.bridge_log_path, "ab") as log_handle:' in source)
     check("防休眠：启动桥接时拉起 caffeinate，停止时一并关闭",
           "def _start_caffeinate" in source and "def _stop_caffeinate" in source
           and '"/usr/bin/caffeinate", flag' in source

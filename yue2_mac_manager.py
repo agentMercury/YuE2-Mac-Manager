@@ -2313,7 +2313,7 @@ class BridgeManager:
                     log_handle.write(log_header)
                     log_handle.flush()
                     self._start_caffeinate()
-                proc = subprocess.Popen(
+                    proc = subprocess.Popen(
                         argv, cwd=str(project), env=env, stdin=subprocess.DEVNULL,
                         stdout=log_handle, stderr=subprocess.STDOUT, start_new_session=True, close_fds=True,
                     )
