@@ -34,7 +34,7 @@ REMOTE = ROOT / "REMOTE_USAGE_FOR_AGENTS.md"
 REQDEV = ROOT / "requirements-dev.txt"
 RUNNER = ROOT / "mlx_yue_runner.py"
 # 桥接脚本已按新模型目录规范本地演进（独立 VAE 目录 + 可选 --require-ac），不再与旧版上游副本逐字节一致。
-EXPECTED_BRIDGE_SHA256 = "9dbcb5f69fe5d0bedbe63f509a2eda594c34bbb13d6fd7eb3534a3ef28432efe"
+EXPECTED_BRIDGE_SHA256 = "31099a2c9f9fe0fc4216341c2188d948fa5e7f1b346e31e12382ff0da71e07bd"
 FENCE = chr(96) * 3
 
 RESULTS = []
@@ -634,6 +634,12 @@ def check_progress_log_clone(app, tree, source):
           and "MLX_YUE_MAX_PRESSURE_LEVEL" in runner_src
           and "measure.GPUExecution._check_sample = _check_sample" in runner_src
           and "relaxed[\"system_memory_pressure_level\"] = 1" in runner_src)
+    check("内存压力：启动前同步 runner 到项目目录，runner 命令不含 CLI 路径",
+          "self.sync_runner" in source
+          and "self.bridge.sync_runner = self.dep._sync_runner_to_project" in source
+          and "def _sync_runner_to_project" in source
+          and 'sys.executable, runner,\n            "generate",' in bridge_src
+          and '找不到 %s，内存压力放宽未生效' in bridge_src)
     check("内存压力：runner 只放宽压力判定，其余上游检查保持不变",
           "return original(self, relaxed)" in runner_src
           and "original(self, sample)" in runner_src

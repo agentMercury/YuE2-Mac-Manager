@@ -175,10 +175,11 @@ def run_job(job_id, request_data):
     # 内存压力放宽（>1 时）需要经由 runner 包装器调用，其余情况直接用 CLI。
     runner = os.path.join(BASE_DIR, "mlx_yue_runner.py")
     use_runner = MAX_PRESSURE_LEVEL not in ("", "1") and os.path.isfile(runner)
+    if MAX_PRESSURE_LEVEL not in ("", "1") and not use_runner:
+        print("WARN: MLX_YUE_MAX_PRESSURE_LEVEL=%s 但找不到 %s，内存压力放宽未生效！" % (MAX_PRESSURE_LEVEL, runner), file=sys.stderr, flush=True)
     if use_runner:
         cmd = [
             sys.executable, runner,
-            CLI,
             "generate",
             str(request_path),
             "--model", MODEL,

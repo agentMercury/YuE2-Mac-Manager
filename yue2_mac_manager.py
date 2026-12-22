@@ -1897,7 +1897,26 @@ class DepManager:
             self.logger.log(f"自动更新桥接脚本失败：{exc!r}", "ERR")
             return False
         self.logger.log(f"检测到桥接脚本为旧版本，已自动更新为内置副本：{target}", "OK")
+        self._sync_runner_to_project()
         return True
+
+    def _sync_runner_to_project(self) -> bool:
+        """同步 mlx_yue_runner.py（内存压力放宽包装器）到项目目录。"""
+        source = bundled_runner_path()
+        if not source.is_file():
+            return False
+        target = config_path(self.config, "project_dir") / "mlx_yue_runner.py"
+        try:
+            if target.is_file() and file_sha256(source) == file_sha256(target):
+                return True
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
+            os.chmod(target, 0o644)
+            self.logger.log(f"已同步内存压力 runner：{target}", "OK")
+            return True
+        except OSError as exc:
+            self.logger.log(f"同步内存压力 runner 失败：{exc!r}", "WARN")
+            return False
 
     def install_dep(self, dep_id: str) -> bool:
         dep = self.get(dep_id)
@@ -2035,6 +2054,7 @@ class BridgeManager:
         self._last_returncode: Optional[int] = None
         # 启动前同步项目目录里的桥接脚本（程序更新后旧副本不会自动更新）。
         self.sync_bridge_script: Optional[Callable[[], bool]] = None
+        self.sync_runner: Optional[Callable[[], bool]] = None
         # 防休眠守护：锁屏后保持系统唤醒，避免远程任务卡在 queued。
         self._caffeinate_proc: Optional[subprocess.Popen] = None
         self._caffeinate_pid: Optional[int] = None
@@ -2261,6 +2281,12 @@ class BridgeManager:
                         script = config_path(cfg, "project_dir") / "mlx_yue_http_server.py"
                 except Exception as exc:
                     self.logger.log(f"检查桥接脚本版本失败：{exc!r}", "WARN")
+            # 内存压力放宽 runner 也要随启动同步；否则即使压力上限设为 2/4 也不生效。
+            if self.sync_runner is not None:
+                try:
+                    self.sync_runner()
+                except Exception as exc:
+                    self.logger.log(f"同步内存压力 runner 失败：{exc!r}", "WARN")
             checks = [
                 (python.is_file(), f"虚拟环境解释器不存在：{python}"),
                 (cli.is_file(), f"mlx-yue CLI 不存在：{cli}（请先创建虚拟环境）"),
@@ -3239,6 +3265,7 @@ class GuiApp:
         self.bridge = BridgeManager(self.store, self.runner, self.logger, lambda: self.config)
         self.dep.bridge_running = self.bridge.is_running
         self.bridge.sync_bridge_script = self.dep.refresh_bridge_script_if_outdated
+        self.bridge.sync_runner = self.dep._sync_runner_to_project
         self.dep.progress_callback = self._post_manager_progress
         self.uninstall = UninstallManager(self.store, self.runner, self.logger, lambda: self.config, self.bridge, self.dep)
         self.uninstall.progress_callback = self._post_manager_progress
