@@ -29,6 +29,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -44,6 +45,8 @@ JOBS_DIR.mkdir(parents=True, exist_ok=True)
 MODEL = os.environ.get("MLX_YUE_MODEL", str(BASE_DIR / "models" / "mlx-Yue2-3B"))
 VAE = os.environ.get("MLX_YUE_VAE", str(BASE_DIR / "models" / "mlx-Yue2-3B-vae"))
 CLI = os.environ.get("MLX_YUE_CLI", "mlx-yue")
+RUNNER = os.environ.get("MLX_YUE_RUNNER", str(BASE_DIR / "mlx_yue_runner.py"))
+MAX_PRESSURE_LEVEL = os.environ.get("MLX_YUE_MAX_PRESSURE_LEVEL", "1").strip() or "1"
 TOKEN = os.environ.get("MLX_YUE_TOKEN", "")
 REQUIRE_AC = os.environ.get("MLX_YUE_REQUIRE_AC", "1").strip().lower() not in ("0", "false", "no", "off")
 
@@ -169,15 +172,30 @@ def run_job(job_id, request_data):
     }
     request_path.write_text(json.dumps(request_payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    cmd = [
-        CLI,
-        "generate",
-        str(request_path),
-        "--model", MODEL,
-        "--vae", VAE,
-        "--precision", "8bit",
-        "--offline",
-    ]
+    # 内存压力放宽（>1 时）需要经由 runner 包装器调用，其余情况直接用 CLI。
+    runner = os.path.join(BASE_DIR, "mlx_yue_runner.py")
+    use_runner = MAX_PRESSURE_LEVEL not in ("", "1") and os.path.isfile(runner)
+    if use_runner:
+        cmd = [
+            sys.executable, runner,
+            CLI,
+            "generate",
+            str(request_path),
+            "--model", MODEL,
+            "--vae", VAE,
+            "--precision", "8bit",
+            "--offline",
+        ]
+    else:
+        cmd = [
+            CLI,
+            "generate",
+            str(request_path),
+            "--model", MODEL,
+            "--vae", VAE,
+            "--precision", "8bit",
+            "--offline",
+        ]
     if MEMORY_BUDGET_GIB:
         cmd.extend(["--memory-budget-gib", ("%g" % MEMORY_BUDGET_GIB)])
     if REQUIRE_AC:
@@ -423,6 +441,7 @@ def main():
     print("TOKEN:", "set" if TOKEN else "not set")
     print("REQUIRE_AC:", "yes" if REQUIRE_AC else "no")
     print("MEMORY_BUDGET_GIB:", ("%g" % MEMORY_BUDGET_GIB) if MEMORY_BUDGET_GIB else "auto")
+    print("MAX_PRESSURE_LEVEL:", MAX_PRESSURE_LEVEL)
     print("JOBS_DIR:", JOBS_DIR)
     print("Listening:", "http://" + args.host + ":" + str(args.port))
 

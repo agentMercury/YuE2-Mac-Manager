@@ -293,6 +293,12 @@ def bundled_bridge_path() -> Path:
     return Path(__file__).resolve().parent / "mlx_yue_http_server.py"
 
 
+def bundled_runner_path() -> Path:
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return Path(getattr(sys, "_MEIPASS")) / "mlx_yue_runner.py"
+    return Path(__file__).resolve().parent / "mlx_yue_runner.py"
+
+
 def bundled_icon_path() -> Path:
     if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
         return Path(getattr(sys, "_MEIPASS")) / "AppIcon_1024.png"
@@ -538,6 +544,7 @@ def default_config(home: Optional[Path] = None) -> Dict[str, Any]:
         "bridge_token": secrets.token_urlsafe(24),
     "require_ac": True,
     "memory_budget_gib": None,
+    "max_pressure_level": 1,
         "use_domestic_mirrors": True,
         "fallback_to_official": True,
         "pypi_index_url": PYPI_MIRROR_DEFAULT,
@@ -1853,6 +1860,15 @@ class DepManager:
         except OSError as exc:
             self.logger.log(f"复制桥接脚本失败：{exc!r}", "ERR")
             return False
+        runner_source = bundled_runner_path()
+        if runner_source.is_file():
+            try:
+                runner_target = project / "mlx_yue_runner.py"
+                shutil.copy2(runner_source, runner_target)
+                os.chmod(runner_target, 0o644)
+                self.logger.log(f"内存压力放宽 runner 已安装：{runner_target}", "OK")
+            except OSError as exc:
+                self.logger.log(f"复制内存压力 runner 失败（放宽功能不可用）：{exc!r}", "WARN")
         self._used_label = "程序内置副本"
         self.logger.log(f"桥接脚本已安装：{target}", "OK")
         return True
@@ -2278,10 +2294,17 @@ class BridgeManager:
                     env["MLX_YUE_MEMORY_BUDGET_GIB"] = ("%g" % float(budget))
                 else:
                     env.pop("MLX_YUE_MEMORY_BUDGET_GIB", None)
+                try:
+                    pressure_level = int(cfg.get("max_pressure_level", 1))
+                except Exception:
+                    pressure_level = 1
+                if pressure_level not in (1, 2, 4):
+                    pressure_level = 1
+                env["MLX_YUE_MAX_PRESSURE_LEVEL"] = str(pressure_level)
                 argv = [str(python), str(script), "--host", host, "--port", str(port)]
                 self.logger.log("任务：启动 HTTP 桥接", "CMD")
                 self.logger.log("$ " + shlex.join(argv), "CMD")
-                for key in ("MLX_ENABLE_TF32", "MLX_YUE_MODEL", "MLX_YUE_VAE", "MLX_YUE_CLI", "MLX_YUE_TOKEN", "MLX_YUE_REQUIRE_AC"):
+                for key in ("MLX_ENABLE_TF32", "MLX_YUE_MODEL", "MLX_YUE_VAE", "MLX_YUE_CLI", "MLX_YUE_TOKEN", "MLX_YUE_REQUIRE_AC", "MLX_YUE_MAX_PRESSURE_LEVEL"):
                     shown = "***" if key == "MLX_YUE_TOKEN" and token else env[key]
                     self.logger.log(f"  {key}={shown}", "ENV")
                 self.logger.log(f"  HF_ENDPOINT={env.get('HF_ENDPOINT', '')}", "ENV")
@@ -3992,6 +4015,7 @@ class GuiApp:
         self.var_token_visible = tk.BooleanVar(value=False)
         self.var_require_ac = tk.BooleanVar(value=True)
         self.var_memory_budget = tk.StringVar(value="")
+        self.var_pressure_level = tk.StringVar(value="1")
         self.bridge_local_url_var = tk.StringVar()
         self.bridge_lan_url_var = tk.StringVar()
 
@@ -4035,6 +4059,11 @@ class GuiApp:
         ttk.Label(power_row, text="生成电源要求", style="Card.TLabel", width=12).pack(side="left")
         ttk.Checkbutton(power_row, text="要求接入电源（--require-ac，默认开启）",
                         variable=self.var_require_ac, style="Card.TCheckbutton").pack(side="left")
+        ttk.Label(power_row, text="内存压力上限", style="Card.TLabel", width=12).pack(side="left", padx=(16, 0))
+        self.pressure_level_combo = ttk.Combobox(power_row, textvariable=self.var_pressure_level, state="readonly", width=6,
+                                                values=["1", "2", "4"])
+        self.pressure_level_combo.pack(side="left", padx=(0, 6))
+        ttk.Label(power_row, text="1=严格（默认） 2=允许警告 4=允许严重", style="Card.Muted.TLabel").pack(side="left")
         memory_row = ttk.Frame(form, style="Card.TFrame")
         memory_row.pack(fill="x", pady=(2, 2))
         ttk.Label(memory_row, text="内存预算", style="Card.TLabel", width=12).pack(side="left")
@@ -4064,6 +4093,17 @@ class GuiApp:
         tk.Label(budget_note, text="数值越小越不容易触发 macOS 内存压力，但可用余量越少、越容易变慢；留空表示按本机内存自动计算。若生成时报 System memory pressure is not normal，请先释放内存并调低预算。",
                  background=palette["info_soft"], foreground=palette["text_secondary"], font=self._ui_font(11),
                  wraplength=820, justify="left", anchor="w").pack(fill="x", anchor="w", pady=(3, 0))
+        pressure_note = tk.Frame(form_card, background=palette["info_soft"], padx=10, pady=6)
+        pressure_note.pack(fill="x", pady=(6, 0))
+        tk.Label(pressure_note, text="内存压力等级来自 macOS 的 kern.memorystatus_vm_pressure_level：1=正常、2=警告、4=严重。",
+                 background=palette["info_soft"], foreground=palette["info"], font=self._ui_font(11, bold=True),
+                 anchor="w").pack(fill="x", anchor="w")
+        tk.Label(pressure_note, text="上游 mlx-yue 硬性要求等级必须为 1，否则直接中止生成。选择 2 或 4 时，本程序会通过 mlx_yue_runner.py 只放宽这一项判定（进程占用预算、可用内存下限、新增 swap 检查仍保持上游原样）。",
+                 background=palette["info_soft"], foreground=palette["text_secondary"], font=self._ui_font(11),
+                 wraplength=820, justify="left", anchor="w").pack(fill="x", anchor="w", pady=(2, 0))
+        tk.Label(pressure_note, text="放宽后可能出现换页、明显变慢，甚至被 macOS 强制终止进程；建议配合更小的内存预算使用。改完需重启桥接。",
+                 background=palette["info_soft"], foreground=palette["warning"], font=self._ui_font(11),
+                 wraplength=820, justify="left", anchor="w").pack(fill="x", anchor="w", pady=(2, 0))
         lock_note = tk.Frame(form_card, background=palette["success_soft"], padx=10, pady=6)
         lock_note.pack(fill="x", pady=(6, 0))
         tk.Label(lock_note, text="锁屏也能继续生成：启动桥接时本程序会同时拉起 caffeinate 防止系统空闲睡眠，远程任务不会卡在排队。",
@@ -4454,6 +4494,12 @@ class GuiApp:
             value = cfg.get("memory_budget_gib", None)
             self.var_memory_budget.set("" if value in (None, "") else str(value))
             self._refresh_memory_budget_hint()
+        if hasattr(self, "var_pressure_level"):
+            try:
+                level = int(cfg.get("max_pressure_level", 1))
+            except Exception:
+                level = 1
+            self.var_pressure_level.set(str(level if level in (1, 2, 4) else 1))
         self.cli_path_var.set("CLI 输出：" + str(config_path(cfg, "cli_output_dir")))
         self.bridge_jobs_path_var.set("桥接任务输出：" + str(config_path(cfg, "bridge_jobs_dir") / "*" / "output"))
         self.bridge_local_url_var.set("本机健康检查：" + self.bridge.local_health_url(cfg))
@@ -5470,6 +5516,16 @@ class GuiApp:
         cfg["bridge_token"] = self.var_bridge_token.get()
         if hasattr(self, "var_require_ac"):
             cfg["require_ac"] = bool(self.var_require_ac.get())
+        if hasattr(self, "var_pressure_level"):
+            try:
+                level = int(self.var_pressure_level.get().strip() or "1")
+            except ValueError:
+                messagebox.showerror("内存压力等级无效", "内存压力等级只能是 1、2 或 4。", parent=self.root)
+                return False
+            if level not in (1, 2, 4):
+                messagebox.showerror("内存压力等级无效", "内存压力等级只能是 1（严格）、2（允许警告）或 4（允许严重）。", parent=self.root)
+                return False
+            cfg["max_pressure_level"] = level
         if hasattr(self, "var_memory_budget"):
             raw = self.var_memory_budget.get().strip()
             if raw:

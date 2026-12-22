@@ -32,8 +32,9 @@ BUILD = ROOT / "build_mac_app.sh"
 READMEFILE = ROOT / "README.md"
 REMOTE = ROOT / "REMOTE_USAGE_FOR_AGENTS.md"
 REQDEV = ROOT / "requirements-dev.txt"
+RUNNER = ROOT / "mlx_yue_runner.py"
 # 桥接脚本已按新模型目录规范本地演进（独立 VAE 目录 + 可选 --require-ac），不再与旧版上游副本逐字节一致。
-EXPECTED_BRIDGE_SHA256 = "fd15724a1f0123694413b51d73373285d4060d804c291c88cf899e51c97c0b50"
+EXPECTED_BRIDGE_SHA256 = "9dbcb5f69fe5d0bedbe63f509a2eda594c34bbb13d6fd7eb3534a3ef28432efe"
 FENCE = chr(96) * 3
 
 RESULTS = []
@@ -622,6 +623,22 @@ def check_progress_log_clone(app, tree, source):
           and "内存预算参考（上游要求 > 5 GiB 且 ≤ 总内存 − 4 GiB" in source
           and "for total in (8, 16, 32, 64):" in source
           and "GB：内存不足" in source and "GB：推荐" in source)
+    runner_src = RUNNER.read_text(encoding="utf-8")
+    check("内存压力：可选择允许的等级（1/2/4）并只放宽该判定",
+          '"max_pressure_level": 1' in source
+          and "self.var_pressure_level = tk.StringVar(value=\"1\")" in source
+          and 'values=["1", "2", "4"]' in source
+          and 'env["MLX_YUE_MAX_PRESSURE_LEVEL"] = str(pressure_level)' in source
+          and "def bundled_runner_path" in source
+          and "runner_source.is_file()" in source
+          and "MLX_YUE_MAX_PRESSURE_LEVEL" in runner_src
+          and "measure.GPUExecution._check_sample = _check_sample" in runner_src
+          and "relaxed[\"system_memory_pressure_level\"] = 1" in runner_src)
+    check("内存压力：runner 只放宽压力判定，其余上游检查保持不变",
+          "return original(self, relaxed)" in runner_src
+          and "original(self, sample)" in runner_src
+          and "def _install_patch(level: int)" in runner_src
+          and "if level <= 1:" in runner_src)
     check("防休眠：启动桥接时拉起 caffeinate，停止时一并关闭",
           "def _start_caffeinate" in source and "def _stop_caffeinate" in source
           and '"/usr/bin/caffeinate", flag' in source
