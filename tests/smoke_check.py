@@ -537,6 +537,10 @@ def check_docs_and_build(app):
           and "kern.memorystatus_vm_pressure_level" in remote
           and "models/mlx-Yue2-3B-vae" in remote
           and "models/mlx-Yue2-3B/vae/model.safetensors" not in remote)
+    check("远程说明书：说明锁屏/休眠期间的可用性与限制",
+          "## 12.1 锁屏与休眠期间的可用性" in remote
+          and "caffeinate" in remote and "合盖" in remote
+          and "只能阻止**空闲自动睡眠**" in remote)
     python_blocks = re.findall(FENCE + r"python\s*\n(.*?)" + FENCE, remote, flags=re.DOTALL)
     ok_blocks = True
     err_detail = ""
@@ -618,6 +622,11 @@ def check_progress_log_clone(app, tree, source):
           and "内存预算参考（上游要求 > 5 GiB 且 ≤ 总内存 − 4 GiB" in source
           and "for total in (8, 16, 32, 64):" in source
           and "GB：内存不足" in source and "GB：推荐" in source)
+    check("防休眠：启动桥接时拉起 caffeinate，停止时一并关闭",
+          "def _start_caffeinate" in source and "def _stop_caffeinate" in source
+          and '"/usr/bin/caffeinate", flag' in source
+          and "self._start_caffeinate()" in source and "self._stop_caffeinate()" in source
+          and "锁屏也能继续生成" in source)
     check("内存：生成失败给出内存压力/预算/电源的中文处理建议",
           "def _friendly_generation_error" in source
           and "System memory pressure is not normal" in source

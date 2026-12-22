@@ -2019,6 +2019,9 @@ class BridgeManager:
         self._last_returncode: Optional[int] = None
         # 启动前同步项目目录里的桥接脚本（程序更新后旧副本不会自动更新）。
         self.sync_bridge_script: Optional[Callable[[], bool]] = None
+        # 防休眠守护：锁屏后保持系统唤醒，避免远程任务卡在 queued。
+        self._caffeinate_proc: Optional[subprocess.Popen] = None
+        self._caffeinate_pid: Optional[int] = None
 
     @property
     def config(self) -> Dict[str, Any]:
@@ -2286,7 +2289,8 @@ class BridgeManager:
                 with open(self.store.bridge_log_path, "ab") as log_handle:
                     log_handle.write(log_header)
                     log_handle.flush()
-                    proc = subprocess.Popen(
+                    self._start_caffeinate()
+                proc = subprocess.Popen(
                         argv, cwd=str(project), env=env, stdin=subprocess.DEVNULL,
                         stdout=log_handle, stderr=subprocess.STDOUT, start_new_session=True, close_fds=True,
                     )
@@ -2330,8 +2334,59 @@ class BridgeManager:
             self.logger.log(msg, "ERR")
             return {"ok": False, "message": msg}
 
+    def _start_caffeinate(self) -> None:
+        """启动 caffeinate 防休眠断言，让系统锁屏后仍保持唤醒。
+
+        -d 阻止空闲睡眠（合盖/手动睡眠仍会挂起）；
+        -i 忽略常用于外接显示器的空闲睡眠；
+        不使用 -w（需要 root，本程序不 sudo）。
+        没有 caffeinate 或启动失败时不阻断桥接，只记录警告。
+        """
+        if sys.platform != "darwin":
+            return
+        if self._caffeinate_proc is not None and self._caffeinate_proc.poll() is None:
+            return
+        for flag in ("-d", "-i"):
+            try:
+                proc = subprocess.Popen(
+                    ["/usr/bin/caffeinate", flag],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    stdin=subprocess.DEVNULL, start_new_session=True,
+                )
+            except Exception as exc:
+                self.logger.log(f"启动 caffeinate 防休眠失败（{flag}）：{exc!r}", "WARN")
+                continue
+            time.sleep(0.2)
+            if proc.poll() is None:
+                self._caffeinate_proc = proc
+                self._caffeinate_pid = proc.pid
+                self.logger.log(
+                    f"已启用 caffeinate {flag} 防休眠（PID {proc.pid}）：锁屏后系统保持唤醒，远程任务不会卡在排队。", "INFO")
+                return
+            self.logger.log(f"caffeinate {flag} 启动后立即退出（退出码 {proc.returncode}），未启用防休眠。", "WARN")
+
+    def _stop_caffeinate(self) -> None:
+        proc = self._caffeinate_proc
+        pid = self._caffeinate_pid
+        self._caffeinate_proc = None
+        self._caffeinate_pid = None
+        if proc is None:
+            return
+        try:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3)
+                except Exception:
+                    proc.kill()
+        except Exception:
+            pass
+        if pid:
+            self.logger.log(f"已停止 caffeinate 防休眠进程（PID {pid}）。", "INFO")
+
     def stop(self) -> Dict[str, Any]:
         with self._lock:
+            self._stop_caffeinate()
             if sys.platform != "darwin":
                 self.logger.log("拒绝停止桥接：只在 macOS 上可用。", "ERR")
                 return {"ok": False, "message": "仅支持 macOS。"}
@@ -4009,6 +4064,14 @@ class GuiApp:
         tk.Label(budget_note, text="数值越小越不容易触发 macOS 内存压力，但可用余量越少、越容易变慢；留空表示按本机内存自动计算。若生成时报 System memory pressure is not normal，请先释放内存并调低预算。",
                  background=palette["info_soft"], foreground=palette["text_secondary"], font=self._ui_font(11),
                  wraplength=820, justify="left", anchor="w").pack(fill="x", anchor="w", pady=(3, 0))
+        lock_note = tk.Frame(form_card, background=palette["success_soft"], padx=10, pady=6)
+        lock_note.pack(fill="x", pady=(6, 0))
+        tk.Label(lock_note, text="锁屏也能继续生成：启动桥接时本程序会同时拉起 caffeinate 防止系统空闲睡眠，远程任务不会卡在排队。",
+                 background=palette["success_soft"], foreground=palette["success"], font=self._ui_font(11, bold=True),
+                 anchor="w").pack(fill="x", anchor="w")
+        tk.Label(lock_note, text="注意：合盖休眠、手动睡眠与“完全关机”仍会中断任务——caffeinate 只能阻止空闲自动睡眠。停止桥接时防休眠进程会一并关闭。",
+                 background=palette["success_soft"], foreground=palette["text_secondary"], font=self._ui_font(11),
+                 wraplength=820, justify="left", anchor="w").pack(fill="x", anchor="w", pady=(2, 0))
 
         address_card = self._make_card(page, padx=16, pady=11, expand=False, fill="x")
         ttk.Label(address_card, textvariable=self.bridge_local_url_var, style="Card.TLabel", font=self._ui_font(12, mono=True)).pack(anchor="w")
