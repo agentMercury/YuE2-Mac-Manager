@@ -35,7 +35,7 @@ REQDEV = ROOT / "requirements-dev.txt"
 RUNNER = ROOT / "mlx_yue_runner.py"
 SCUSTOM = ROOT / "sitecustomize.py"
 # 桥接脚本已按新模型目录规范本地演进（独立 VAE 目录 + 可选 --require-ac），不再与旧版上游副本逐字节一致。
-EXPECTED_BRIDGE_SHA256 = "da25f238871cb02ef99a828d37ab85106ad172aa8b03efc2469bfe435d77eda5"
+EXPECTED_BRIDGE_SHA256 = "25bf4e4ca3711a6c4707a8bb67a3350a0b1b0193eafda61e5d6cde1f07828234"
 FENCE = chr(96) * 3
 
 RESULTS = []
@@ -635,6 +635,11 @@ def check_progress_log_clone(app, tree, source):
           and "MLX_YUE_MAX_PRESSURE_LEVEL" in runner_src
           and "measure.GPUExecution._check_sample = _check_sample" in runner_src
           and "relaxed[\"system_memory_pressure_level\"] = 1" in runner_src)
+    check("API：max_duration 秒数兼容别名换算为 semantic_sampling.max_tokens",
+          '"max_duration" in body' in bridge_src
+          and "max_tokens = max(1, int(round(seconds * 25.0)))" in bridge_src
+          and "semantic.setdefault(\"max_tokens\", max_tokens)" in bridge_src
+          and "self.var_gen_max_duration" in source)
     check("API：扩展参数完整且与上游 SongRequest/Sampling 对齐，向后兼容",
           "def validate_generation_payload" in bridge_src
           and "def validate_sampling" in bridge_src
