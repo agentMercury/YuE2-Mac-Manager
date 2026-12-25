@@ -138,7 +138,7 @@ python3 yue2_mac_manager.py
 - `cot`：`full`（默认，生成 ABC 谱+音乐）/ `melody` / `off`；
 - 外部 ABC 谱：仅在 `cot` 为 `full`/`melody` 时生效，可指定旋律；
 - `cfg_scale`（0–20）、`instrumental`（纯音乐开关）；
-- `max_duration`（秒，原 ComfyUI 兼容别名）或 `semantic_sampling.max_tokens` 控制生成长度（按 25 帧/秒换算，60 秒约 1500，上限而非保证）；
+- `semantic_sampling.max_tokens` 控制生成长度（约 25 帧/秒，60 秒约 1500，估算）；
 - API 也支持 `abc_sampling`、`id` 等上游全部字段；详见 `REMOTE_USAGE_FOR_AGENTS.md`。
 
 ## 8. 输出目录

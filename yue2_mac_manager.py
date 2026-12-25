@@ -4221,11 +4221,8 @@ class GuiApp:
         adv = ttk.Frame(form, style="Card.TFrame")
         adv.grid(row=4, column=1, sticky="ew", pady=(5, 0))
         self.var_gen_max_tokens = tk.StringVar(value="")
-        self.var_gen_max_duration = tk.StringVar(value="")
         self.var_gen_cfg_scale = tk.StringVar(value="")
         self.var_gen_instrumental = tk.BooleanVar(value=False)
-        ttk.Label(adv, text="最大时长(秒)", style="Card.Muted.TLabel").pack(side="left")
-        ttk.Entry(adv, textvariable=self.var_gen_max_duration, width=8).pack(side="left", padx=(4, 8))
         ttk.Label(adv, text="max_tokens", style="Card.Muted.TLabel").pack(side="left")
         ttk.Entry(adv, textvariable=self.var_gen_max_tokens, width=9).pack(side="left", padx=(4, 12))
         ttk.Label(adv, text="cfg_scale", style="Card.Muted.TLabel").pack(side="left")
@@ -5765,17 +5762,6 @@ class GuiApp:
                 messagebox.showwarning("ABC 与模式冲突", "外部 ABC 谱要求 cot 为 full 或 melody。", parent=self.root)
                 return None
             extras["abc"] = abc
-        raw_duration = self.var_gen_max_duration.get().strip()
-        if raw_duration:
-            try:
-                seconds = float(raw_duration)
-            except ValueError:
-                messagebox.showwarning("最大时长无效", "最大时长必须是正数（秒）。", parent=self.root)
-                return None
-            if not (0 < seconds <= 3600):
-                messagebox.showwarning("最大时长无效", "最大时长必须在 0–3600 秒之间。", parent=self.root)
-                return None
-            extras["max_duration"] = seconds
         raw_max = self.var_gen_max_tokens.get().strip()
         if raw_max:
             try:

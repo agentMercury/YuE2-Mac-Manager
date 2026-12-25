@@ -327,21 +327,6 @@ def validate_generation_payload(body):
         request["abc_sampling"] = validate_sampling(body["abc_sampling"], "abc_sampling")
     if "semantic_sampling" in body and isinstance(body["semantic_sampling"], dict):
         request["semantic_sampling"] = validate_sampling(body["semantic_sampling"], "semantic_sampling")
-    # max_duration 为原 ComfyUI 工作流参数；mlx-Yue 不原生支持秒数，
-    # 这里按 1920 samples/frame、48000 Hz => 25 frames/s 换算成 semantic_sampling.max_tokens。
-    # 它是上限（采样提前遇到结束标记会更短），与 max_tokens 同时给出时以 max_tokens 为准。
-    if "max_duration" in body and body["max_duration"] is not None:
-        try:
-            seconds = float(body["max_duration"])
-        except Exception:
-            raise ValueError("max_duration must be a positive number of seconds")
-        if not math.isfinite(seconds) or seconds <= 0 or seconds > 3600:
-            raise ValueError("max_duration must be a finite number in (0, 3600]")
-        max_tokens = max(1, int(round(seconds * 25.0)))
-        semantic = dict(request.get("semantic_sampling") or {})
-        semantic.setdefault("max_tokens", max_tokens)
-        request["semantic_sampling"] = semantic
-        request["max_duration"] = seconds
     return request
 
 

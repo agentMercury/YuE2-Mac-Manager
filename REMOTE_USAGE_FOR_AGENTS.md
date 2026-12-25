@@ -82,7 +82,6 @@ Invoke-RestMethod -Method Get -Uri "$BaseUrl/health" | ConvertTo-Json -Depth 5
 | `cfg_scale` | float | 无 | 引导强度，有限值且 `0 ≤ cfg_scale ≤ 20` |
 | `instrumental` | boolean | `false` | 纯音乐开关；开启时 style/lyrics 可为空 |
 | `id` | string | 无 | 文件名安全标识 `[A-Za-z0-9_.-]`，1–180 字符 |
-| `max_duration` | number | 无 | 原 ComfyUI 工作流参数兼容别名，单位秒，范围 `(0, 3600]`；服务端按 25 帧/秒换算为 `semantic_sampling.max_tokens`（如 `60` → `1500`）。同时给了 `max_tokens` 时以 `max_tokens` 为准。上限而非保证时长 |
 | `semantic_sampling` | object | 见上游默认 | 覆盖语义采样，键限 `temperature,top_p,top_k,repetition_penalty,penalty_window,min_tokens,max_tokens`；常用 `{"max_tokens":1500}` 控制长度（约 25 帧/秒，估算） |
 | `abc_sampling` | object | 见上游默认 | 覆盖 ABC 阶段采样，字段同上 |
 
