@@ -35,7 +35,7 @@ REQDEV = ROOT / "requirements-dev.txt"
 RUNNER = ROOT / "mlx_yue_runner.py"
 SCUSTOM = ROOT / "sitecustomize.py"
 # 桥接脚本已按新模型目录规范本地演进（独立 VAE 目录 + 可选 --require-ac），不再与旧版上游副本逐字节一致。
-EXPECTED_BRIDGE_SHA256 = "12b8a41550c50283d27583cf897b363cec088a07eb207f430043ffaf794dd7e5"
+EXPECTED_BRIDGE_SHA256 = "da25f238871cb02ef99a828d37ab85106ad172aa8b03efc2469bfe435d77eda5"
 FENCE = chr(96) * 3
 
 RESULTS = []
@@ -635,6 +635,18 @@ def check_progress_log_clone(app, tree, source):
           and "MLX_YUE_MAX_PRESSURE_LEVEL" in runner_src
           and "measure.GPUExecution._check_sample = _check_sample" in runner_src
           and "relaxed[\"system_memory_pressure_level\"] = 1" in runner_src)
+    check("API：扩展参数完整且与上游 SongRequest/Sampling 对齐，向后兼容",
+          "def validate_generation_payload" in bridge_src
+          and "def validate_sampling" in bridge_src
+          and '"cot": cot' in bridge_src and 'request["instrumental"] = True' in bridge_src
+          and '"abc_sampling"' in bridge_src and '"semantic_sampling"' in bridge_src
+          and '"cfg_scale"' in bridge_src and '"id"' in bridge_src
+          and 'request_payload = validate_generation_payload(request_data)' in bridge_src
+          and 'request_payload = validate_generation_payload(body)' in bridge_src
+          and "def submit(self, style: str, lyrics: str, seed: int, extra: Optional[Dict[str, Any]] = None)" in source
+          and "def _collect_generate_extras" in source
+          and "self.var_gen_cot" in source and "self.var_gen_max_tokens" in source
+          and "self.gen_abc_text" in source)
     check("内存压力：启动前同步 runner 到项目目录，runner 命令不含 CLI 路径",
           "self.sync_runner" in source
           and "self.bridge.sync_runner = self.dep._sync_runner_to_project" in source

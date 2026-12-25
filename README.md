@@ -132,6 +132,15 @@ python3 yue2_mac_manager.py
 
 `mlx-Yue generate` 没有常驻模型服务：每次生成才启动进程、加载权重，生成结束进程退出，macOS 自动释放模型内存；没有任务时模型不占内存。HTTP 桥接进程也不加载模型，只是收请求并拉起 CLI。所以第一版不提供模型启动/关闭、热加载/卸载按钮，也没有“终止当前生成任务”。
 
+### 扩展生成参数
+
+生成测试页与 HTTP API 现已支持上游 mlx-Yue 的完整可调参数（向后兼容旧的三字段请求）：
+- `cot`：`full`（默认，生成 ABC 谱+音乐）/ `melody` / `off`；
+- 外部 ABC 谱：仅在 `cot` 为 `full`/`melody` 时生效，可指定旋律；
+- `cfg_scale`（0–20）、`instrumental`（纯音乐开关）；
+- `semantic_sampling.max_tokens` 控制生成长度（约 25 帧/秒，60 秒约 1500，估算）；
+- API 也支持 `abc_sampling`、`id` 等上游全部字段；详见 `REMOTE_USAGE_FOR_AGENTS.md`。
+
 ## 8. 输出目录
 
 “⑥ 输出目录”列出两处音频：

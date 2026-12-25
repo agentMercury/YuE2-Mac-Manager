@@ -72,6 +72,26 @@ Invoke-RestMethod -Method Get -Uri "$BaseUrl/health" | ConvertTo-Json -Depth 5
 {"ok": true, "job_id": "0123456789abcdef0123456789abcdef", "status_url": "/status/0123456789abcdef0123456789abcdef", "download_url": "/download/0123456789abcdef0123456789abcdef"}
 ```
 
+
+### 可选扩展参数（与上游 mlx-Yue SongRequest/Sampling 对齐）
+
+| 字段 | 类型 | 默认 | 含义与限制 |
+|---|---|---|---|
+| `cot` | string | `full` | 生成模式：`off`=直接生成、`melody`=旋律、`full`=生成 ABC 谱+音乐 |
+| `abc` | string | 无 | 外部 ABC 谱，要求 `cot` 为 `melody` 或 `full`；与 `abc_path` 互斥 |
+| `cfg_scale` | float | 无 | 引导强度，有限值且 `0 ≤ cfg_scale ≤ 20` |
+| `instrumental` | boolean | `false` | 纯音乐开关；开启时 style/lyrics 可为空 |
+| `id` | string | 无 | 文件名安全标识 `[A-Za-z0-9_.-]`，1–180 字符 |
+| `semantic_sampling` | object | 见上游默认 | 覆盖语义采样，键限 `temperature,top_p,top_k,repetition_penalty,penalty_window,min_tokens,max_tokens`；常用 `{"max_tokens":1500}` 控制长度（约 25 帧/秒，估算） |
+| `abc_sampling` | object | 见上游默认 | 覆盖 ABC 阶段采样，字段同上 |
+
+完整示例（纯音乐、约 60 秒）：
+
+```json
+{"style":"City Pop, upbeat, groovy bass", "lyrics":"", "seed":42, "cot":"full", "instrumental":true, "semantic_sampling":{"max_tokens":1500}}
+```
+
+旧版仅传 `style/lyrics/seed` 的请求完全兼容，行为不变（`cot=full`）。
 ## 6. 完整示例
 
 ### 6.1 PowerShell（Windows 推荐，探活→提交→轮询→下载）

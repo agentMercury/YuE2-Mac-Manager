@@ -2604,8 +2604,11 @@ class BridgeClient:
     def health(self) -> Dict[str, Any]:
         return self._request_json("GET", "/health", timeout=3.0)
 
-    def submit(self, style: str, lyrics: str, seed: int) -> Dict[str, Any]:
-        result = self._request_json("POST", "/generate", {"style": style, "lyrics": lyrics, "seed": int(seed)}, timeout=20.0)
+    def submit(self, style: str, lyrics: str, seed: int, extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        payload: Dict[str, Any] = {"style": style, "lyrics": lyrics, "seed": int(seed)}
+        if extra:
+            payload.update(extra)
+        result = self._request_json("POST", "/generate", payload, timeout=20.0)
         if not result.get("ok") or not result.get("job_id"):
             raise BridgeApiError("桥接未返回 job_id：" + json.dumps(result, ensure_ascii=False)[:300])
         return result
@@ -3298,7 +3301,7 @@ class GuiApp:
         self._refresh_pending = False
         self._poll_inflight = False
         self._submit_inflight = False
-        self._pending_generate_submit: Optional[Tuple[str, str, int]] = None
+        self._pending_generate_submit: Optional[Tuple[str, str, int, Dict[str, Any]]] = None
         self._download_inflight = False
         self._generation_active = False
         self._recent_jobs: Dict[str, Dict[str, Any]] = {}
@@ -4206,6 +4209,34 @@ class GuiApp:
         seed_row.grid(row=2, column=1, sticky="w", pady=(4, 0))
         ttk.Entry(seed_row, textvariable=self.var_gen_seed, width=14).pack(side="left")
         ttk.Label(seed_row, text="整数；相同 style / lyrics / seed 便于复现实验", style="Card.Muted.TLabel").pack(side="left", padx=(10, 0))
+        ttk.Label(form, text="生成模式", style="Card.TLabel").grid(row=3, column=0, sticky="w", padx=(0, 10), pady=(4, 0))
+        mode_row = ttk.Frame(form, style="Card.TFrame")
+        mode_row.grid(row=3, column=1, sticky="w", pady=(4, 0))
+        self.var_gen_cot = tk.StringVar(value="full")
+        self.gen_cot_combo = ttk.Combobox(mode_row, textvariable=self.var_gen_cot, state="readonly", width=8,
+                                          values=["full", "melody", "off"])
+        self.gen_cot_combo.pack(side="left")
+        ttk.Label(mode_row, text="full=生成 ABC 谱+音乐；melody=旋律；off=直接生成", style="Card.Muted.TLabel").pack(side="left", padx=(8, 0))
+        ttk.Label(form, text="高级参数", style="Card.TLabel").grid(row=4, column=0, sticky="nw", padx=(0, 10), pady=(6, 0))
+        adv = ttk.Frame(form, style="Card.TFrame")
+        adv.grid(row=4, column=1, sticky="ew", pady=(5, 0))
+        self.var_gen_max_tokens = tk.StringVar(value="")
+        self.var_gen_cfg_scale = tk.StringVar(value="")
+        self.var_gen_instrumental = tk.BooleanVar(value=False)
+        ttk.Label(adv, text="max_tokens", style="Card.Muted.TLabel").pack(side="left")
+        ttk.Entry(adv, textvariable=self.var_gen_max_tokens, width=9).pack(side="left", padx=(4, 12))
+        ttk.Label(adv, text="cfg_scale", style="Card.Muted.TLabel").pack(side="left")
+        ttk.Entry(adv, textvariable=self.var_gen_cfg_scale, width=8).pack(side="left", padx=(4, 12))
+        ttk.Checkbutton(adv, text="纯音乐 instrumental", variable=self.var_gen_instrumental, style="Card.TCheckbutton").pack(side="left")
+        ttk.Label(form, text="ABC 谱", style="Card.TLabel").grid(row=5, column=0, sticky="nw", padx=(0, 10), pady=(5, 0))
+        self.gen_abc_text = tk.Text(form, height=3, wrap="none", undo=True, padx=8, pady=6)
+        self._style_text(self.gen_abc_text, terminal=False, mono=True)
+        self.gen_abc_scroll = ttk.Scrollbar(form, orient="vertical", command=self.gen_abc_text.yview)
+        self.gen_abc_text.configure(yscrollcommand=self.gen_abc_scroll.set)
+        self.gen_abc_text.grid(row=5, column=1, sticky="ew", pady=(4, 0))
+        self.gen_abc_scroll.grid(row=5, column=2, sticky="ns", pady=(4, 0))
+        ttk.Label(form_card, text="留空 = 使用上游默认（cot=full、semantic max_tokens=9000、cfg_scale 默认 1.0）。ABC 谱仅在 cot 为 full/melody 时生效；约 25 帧/秒，想要 60 秒可试 max_tokens≈1500（估算，非保证）。",
+                  style="Card.Muted.TLabel", wraplength=820, justify="left").pack(anchor="w", pady=(5, 0))
         buttons = ttk.Frame(form_card, style="Card.TFrame")
         buttons.pack(fill="x", pady=(10, 0))
         self.btn_gen_submit = self._make_button(buttons, "提交生成", "Primary.TButton", self.on_generate_submit)
@@ -5713,6 +5744,48 @@ class GuiApp:
                     pass
                 self._job_progress_running = False
 
+    def _collect_generate_extras(self) -> Optional[Dict[str, Any]]:
+        cot = self.var_gen_cot.get().strip()
+        instrumental = bool(self.var_gen_instrumental.get())
+        style = self.var_gen_style.get().strip()
+        lyrics = self.gen_lyrics_text.get("1.0", "end-1c").strip()
+        if not style and not instrumental:
+            messagebox.showwarning("缺少 Style", "Style 不能为空。", parent=self.root)
+            return None
+        if not lyrics and not instrumental:
+            messagebox.showwarning("缺少 Lyrics", "Lyrics 不能为空；纯音乐可勾选 instrumental。", parent=self.root)
+            return None
+        extras: Dict[str, Any] = {"cot": cot, "instrumental": instrumental}
+        abc = self.gen_abc_text.get("1.0", "end-1c").strip() if hasattr(self, "gen_abc_text") else ""
+        if abc:
+            if cot == "off":
+                messagebox.showwarning("ABC 与模式冲突", "外部 ABC 谱要求 cot 为 full 或 melody。", parent=self.root)
+                return None
+            extras["abc"] = abc
+        raw_max = self.var_gen_max_tokens.get().strip()
+        if raw_max:
+            try:
+                max_tokens = int(raw_max)
+            except ValueError:
+                messagebox.showwarning("max_tokens 无效", "max_tokens 必须是正整数。", parent=self.root)
+                return None
+            if max_tokens < 1:
+                messagebox.showwarning("max_tokens 无效", "max_tokens 必须 ≥ 1。", parent=self.root)
+                return None
+            extras["semantic_sampling"] = {"max_tokens": max_tokens}
+        raw_cfg = self.var_gen_cfg_scale.get().strip()
+        if raw_cfg:
+            try:
+                cfg = float(raw_cfg)
+            except ValueError:
+                messagebox.showwarning("cfg_scale 无效", "cfg_scale 必须是 0–20 之间的数字。", parent=self.root)
+                return None
+            if not (0 <= cfg <= 20):
+                messagebox.showwarning("cfg_scale 无效", "cfg_scale 必须在 0–20 之间。", parent=self.root)
+                return None
+            extras["cfg_scale"] = cfg
+        return extras
+
     def on_generate_submit(self) -> None:
         if self._generation_active or self._submit_inflight or self._pending_generate_submit is not None:
             messagebox.showinfo("已有活动任务", "同一时间只允许一个排队/运行中的生成任务，避免 16GB Mac 内存打满。\n请等待当前任务完成或失败后再提交。", parent=self.root)
@@ -5720,23 +5793,22 @@ class GuiApp:
         style = self.var_gen_style.get().strip()
         lyrics = self.gen_lyrics_text.get("1.0", "end-1c").strip()
         raw_seed = self.var_gen_seed.get().strip()
+        extras = self._collect_generate_extras()
+        if extras is None:
+            return
         if not style:
-            messagebox.showwarning("缺少 Style", "Style 不能为空。", parent=self.root)
-            return
-        if not lyrics:
-            messagebox.showwarning("缺少 Lyrics", "Lyrics 不能为空。支持 [Verse] / [Chorus] 等分段标签。", parent=self.root)
-            return
+            style = "Instrumental music"
         try:
             seed = int(raw_seed)
         except Exception:
             messagebox.showwarning("Seed 无效", "Seed 必须是整数，例如 42。", parent=self.root)
             return
         if self.bridge.is_running():
-            self._do_generate_submit(style, lyrics, seed)
+            self._do_generate_submit(style, lyrics, seed, extras)
             return
         if not self._save_bridge_fields():
             return
-        self._pending_generate_submit = (style, lyrics, seed)
+        self._pending_generate_submit = (style, lyrics, seed, extras)
         self.bridge_status_var.set("◌ 正在自动启动桥接……")
         self.gen_status_var.set("桥接未运行，正在自动启动；启动成功后会立即提交生成任务。")
         self.poll_status_var.set("等待桥接自动启动……")
@@ -5745,15 +5817,15 @@ class GuiApp:
         self.runner.submit(self.bridge.start, on_done=self._on_auto_bridge_started_for_generate,
                            on_error=self._on_auto_bridge_start_error)
 
-    def _do_generate_submit(self, style: str, lyrics: str, seed: int) -> None:
+    def _do_generate_submit(self, style: str, lyrics: str, seed: int, extras: Optional[Dict[str, Any]] = None) -> None:
         if not self._begin_op("提交生成"):
             return
         self._submit_inflight = True
         self.gen_status_var.set("正在提交生成任务……")
         self._refresh_gen_controls()
         sanitize_model_dir_for_mlx_yue(config_path(self.config, "model_dir"), config_path(self.config, "vae_dir"), self.logger)
-        self.logger.log(f"提交生成：style={len(style)} 字符，lyrics={len(lyrics)} 字符，seed={seed}", "INFO")
-        self.runner.submit(self.client.submit, style, lyrics, seed, on_done=self._on_generate_submitted,
+        self.logger.log(f"提交生成：style={len(style)} 字符，lyrics={len(lyrics)} 字符，seed={seed}，扩展={extras or {}}", "INFO")
+        self.runner.submit(self.client.submit, style, lyrics, seed, extras, on_done=self._on_generate_submitted,
                            on_error=self._on_generate_submit_error)
 
     def _on_auto_bridge_started_for_generate(self, result: Dict[str, Any]) -> None:
@@ -5777,8 +5849,8 @@ class GuiApp:
         if pending is None:
             self._refresh_gen_controls()
             return
-        style, lyrics, seed = pending
-        self._do_generate_submit(style, lyrics, seed)
+        style, lyrics, seed, extras = pending
+        self._do_generate_submit(style, lyrics, seed, extras)
 
     def _on_auto_bridge_start_error(self, exc: BaseException) -> None:
         self._pending_generate_submit = None

@@ -26,6 +26,7 @@ mlx_yue_http_server.py
 
 import argparse
 import json
+import math
 import os
 import re
 import subprocess
@@ -165,11 +166,7 @@ def run_job(job_id, request_data):
     log_path = job_dir / "run.log"
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    request_payload = {
-        "style": request_data["style"],
-        "lyrics": request_data["lyrics"],
-        "seed": int(request_data.get("seed", 0)),
-    }
+    request_payload = validate_generation_payload(request_data)
     request_path.write_text(json.dumps(request_payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
     # 内存压力放宽（>1 时）需要经由 runner 包装器调用，其余情况直接用 CLI。
@@ -280,6 +277,95 @@ def run_job(job_id, request_data):
             error=repr(exc),
         )
 
+
+def validate_generation_payload(body):
+    """校验并规范化扩展参数，返回写入 request.json 的 dict。
+
+    向后兼容：只传 style/lyrics/seed 时生成结果与旧版完全一致（cot=full, seed=0）。
+    上游依据：vendor/yue/src/yue2/protocol.py 的 SongRequest / Sampling。
+    """
+    if not isinstance(body, dict):
+        raise ValueError("body must be a JSON object")
+    style = str(body.get("style", "")).strip()
+    lyrics = str(body.get("lyrics", "")).strip()
+    instrumental = bool(body.get("instrumental", False))
+    if not style and not instrumental:
+        raise ValueError("style and lyrics are required")
+    if not lyrics and not instrumental:
+        raise ValueError("style and lyrics are required")
+    try:
+        seed = int(body.get("seed", 0))
+    except Exception:
+        raise ValueError("seed must be integer")
+    if not 0 <= seed < 2 ** 63:
+        raise ValueError("seed must be in [0, 2**63)")
+    cot = str(body.get("cot", "full")).strip()
+    if cot not in ("off", "melody", "full"):
+        raise ValueError("cot must be off, melody or full")
+    request = {"style": style, "lyrics": lyrics, "cot": cot, "seed": seed}
+    if "id" in body and body["id"] is not None:
+        song_id = str(body["id"]).strip()
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,179}", song_id) or song_id in {".", ".."}:
+            raise ValueError("id must be a filename-safe identifier")
+        request["id"] = song_id
+    abc = body.get("abc")
+    if abc is not None and str(abc).strip():
+        if cot == "off":
+            raise ValueError("abc requires cot=melody or full")
+        request["abc"] = str(abc)
+    if "cfg_scale" in body and body["cfg_scale"] is not None:
+        try:
+            cfg = float(body["cfg_scale"])
+        except Exception:
+            raise ValueError("cfg_scale must be a finite number in [0,20]")
+        if not math.isfinite(cfg) or not 0 <= cfg <= 20:
+            raise ValueError("cfg_scale must be a finite number in [0,20]")
+        request["cfg_scale"] = cfg
+    if instrumental:
+        request["instrumental"] = True
+    if "abc_sampling" in body and isinstance(body["abc_sampling"], dict):
+        request["abc_sampling"] = validate_sampling(body["abc_sampling"], "abc_sampling")
+    if "semantic_sampling" in body and isinstance(body["semantic_sampling"], dict):
+        request["semantic_sampling"] = validate_sampling(body["semantic_sampling"], "semantic_sampling")
+    return request
+
+
+def validate_sampling(obj, label):
+    """校验采样覆盖字段；未知键直接拒绝，避免上游 TypeError。"""
+    allowed = {"temperature", "top_p", "top_k", "repetition_penalty", "penalty_window", "min_tokens", "max_tokens"}
+    unknown = set(obj) - allowed
+    if unknown:
+        raise ValueError(label + " unknown fields: " + ", ".join(sorted(unknown)))
+    out = dict(obj)
+    for key in ("temperature", "top_p", "repetition_penalty"):
+        if key in out:
+            try:
+                out[key] = float(out[key])
+            except Exception:
+                raise ValueError(label + "." + key + " must be a number")
+            if not math.isfinite(out[key]):
+                raise ValueError(label + "." + key + " must be finite")
+    for key in ("top_k", "penalty_window", "min_tokens", "max_tokens"):
+        if key in out:
+            try:
+                out[key] = int(out[key])
+            except Exception:
+                raise ValueError(label + "." + key + " must be integer")
+    if "temperature" in out and not 0 <= out["temperature"] <= 5:
+        raise ValueError(label + ".temperature must be in [0,5]")
+    if "top_p" in out and not 0 < out["top_p"] <= 1:
+        raise ValueError(label + ".top_p must be in (0,1]")
+    if "top_k" in out and out["top_k"] < 1:
+        raise ValueError(label + ".top_k must be >= 1")
+    if "repetition_penalty" in out and out["repetition_penalty"] <= 0:
+        raise ValueError(label + ".repetition_penalty must be > 0")
+    if "penalty_window" in out and not 1 <= out["penalty_window"] <= 100:
+        raise ValueError(label + ".penalty_window must be in [1,100]")
+    if "max_tokens" in out and out["max_tokens"] < 1:
+        raise ValueError(label + ".max_tokens must be >= 1")
+    if "min_tokens" in out and "max_tokens" in out and out["min_tokens"] > out["max_tokens"]:
+        raise ValueError(label + ".min_tokens must be <= max_tokens")
+    return out
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "mlx-yue-http/1.0"
@@ -398,17 +484,14 @@ class Handler(BaseHTTPRequestHandler):
             self._error("invalid json: " + repr(exc), 400)
             return
 
-        style = str(body.get("style", "")).strip()
-        lyrics = str(body.get("lyrics", "")).strip()
-        if not style or not lyrics:
-            self._error("style and lyrics are required", 400)
-            return
-
         try:
-            seed = int(body.get("seed", 0))
-        except Exception:
-            self._error("seed must be integer", 400)
+            request_payload = validate_generation_payload(body)
+        except ValueError as exc:
+            self._error(str(exc), 400)
             return
+        style = request_payload["style"]
+        lyrics = request_payload["lyrics"]
+        seed = request_payload["seed"]
 
         job_id = uuid.uuid4().hex
         job_dir = JOBS_DIR / job_id
@@ -431,9 +514,7 @@ class Handler(BaseHTTPRequestHandler):
                 "job_id": job_id,
                 "status": "queued",
                 "created_at": job["created_at"],
-                "style": style,
-                "lyrics": lyrics,
-                "seed": seed,
+                **request_payload,
             }, ensure_ascii=False, indent=2), encoding="utf-8")
 
         t = threading.Thread(target=run_job, args=(job_id, body), daemon=True)
